@@ -7,6 +7,7 @@ import { TraceDiagnosis } from './pages/TraceDiagnosis';
 import { InsightsExport } from './pages/InsightsExport';
 import { fetchHealth } from './api';
 import { AdminTokenProvider } from './components/AdminTokenContext';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   Activity,
   AlertOctagon,
@@ -175,12 +176,14 @@ export const AppContent: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <Routes>
-          <Route path="/" element={<Overview />} />
-          <Route path="/lab" element={<RunLab />} />
-          <Route path="/trace" element={<TraceDiagnosis />} />
-          <Route path="/insights" element={<InsightsExport />} />
-        </Routes>
+        <ErrorBoundary>
+          <Routes>
+            <Route path="/" element={<Overview />} />
+            <Route path="/lab" element={<RunLab />} />
+            <Route path="/trace" element={<TraceDiagnosis />} />
+            <Route path="/insights" element={<InsightsExport />} />
+          </Routes>
+        </ErrorBoundary>
       </main>
 
       {/* Footer */}
@@ -229,12 +232,14 @@ export const AppContent: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <QueryClientProvider client={queryClient}>
-      <AdminTokenProvider>
-        <BrowserRouter>
-          <AppContent />
-        </BrowserRouter>
-      </AdminTokenProvider>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <AdminTokenProvider>
+          <BrowserRouter>
+            <AppContent />
+          </BrowserRouter>
+        </AdminTokenProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 };

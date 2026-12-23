@@ -43,7 +43,12 @@ export const Overview: React.FC = () => {
   const [filterResult, setFilterResult] = useState<string>('all');
   const [expandedBatches, setExpandedBatches] = useState<Record<string, boolean>>({});
 
-  const { data: metricsData } = useQuery({
+  const {
+    data: metricsData,
+    isLoading: metricsLoading,
+    isError: metricsError,
+    refetch: refetchMetrics,
+  } = useQuery({
     queryKey: ['metrics', selectedScenario],
     queryFn: () => fetchMetrics(selectedScenario),
     staleTime: 0,
@@ -68,7 +73,11 @@ export const Overview: React.FC = () => {
     }
   }, [allRunsData, viewModeSetByUser]);
 
-  const { data: runs } = useQuery({
+  const {
+    data: runs,
+    isError: runsError,
+    refetch: refetchRuns,
+  } = useQuery({
     queryKey: ['recent-runs', viewMode, filterAgent, filterScenario, filterResult],
     queryFn: () =>
       fetchRuns(50, 0, {
@@ -81,7 +90,11 @@ export const Overview: React.FC = () => {
     refetchInterval: 5000,
   });
 
-  const { data: matrixBatches } = useQuery({
+  const {
+    data: matrixBatches,
+    isError: batchesError,
+    refetch: refetchBatches,
+  } = useQuery({
     queryKey: ['matrix-batches'],
     queryFn: fetchMatrixBatches,
     staleTime: 0,
@@ -205,7 +218,30 @@ export const Overview: React.FC = () => {
       {/* How This Works Helper Text */}
       <HowThisWorks />
 
-      {(!aggs?.total_runs || aggs.total_runs === 0) && (
+      {(metricsError || runsError || batchesError) && (
+        <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center justify-between gap-3">
+          <span>Unable to load overview data. Please check connectivity and retry.</span>
+          <button
+            type="button"
+            onClick={() => {
+              refetchMetrics();
+              refetchRuns();
+              refetchBatches();
+            }}
+            className="px-3 py-1 bg-rose-900/70 hover:bg-rose-800 rounded text-white font-semibold shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {metricsLoading && !metricsError && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-10 text-center text-sm text-slate-400">
+          Loading overview...
+        </div>
+      )}
+
+      {!metricsLoading && !metricsError && (!aggs?.total_runs || aggs.total_runs === 0) && (
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-16 text-center flex flex-col items-center justify-center space-y-4">
           <Activity className="w-12 h-12 text-slate-600 mb-2" />
           <p className="text-base text-slate-300 font-medium">Run a test to see results.</p>

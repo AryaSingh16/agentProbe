@@ -73,9 +73,16 @@ export const TraceDiagnosis: React.FC = () => {
   const [shrinkResult, setShrinkResult] = useState<MinimalFaultSet | null>(null);
   const [hardeningResult, setHardeningResult] = useState<HardeningResult | null>(null);
   const [diagnosisData, setDiagnosisData] = useState<Diagnosis | null>(null);
+  const [diagnosisError, setDiagnosisError] = useState<string | null>(null);
+  const [diagnosisLoading, setDiagnosisLoading] = useState<boolean>(false);
 
   // Fetch runs list for selector
-  const { data: runsList } = useQuery({
+  const {
+    data: runsList,
+    isLoading: runsListLoading,
+    isError: runsListError,
+    refetch: refetchRunsList,
+  } = useQuery({
     queryKey: ['runs-list'],
     queryFn: () => fetchRuns(50, 0),
     refetchInterval: 5000,
@@ -91,7 +98,12 @@ export const TraceDiagnosis: React.FC = () => {
   }, [runsList, selectedRunId, setSearchParams]);
 
   // Primary Run Query
-  const { data: currentRun, isLoading: runLoading } = useQuery({
+  const {
+    data: currentRun,
+    isLoading: runLoading,
+    isError: runError,
+    refetch: refetchRun,
+  } = useQuery({
     queryKey: ['run', selectedRunId],
     queryFn: () => (selectedRunId ? fetchRun(selectedRunId) : null),
     enabled: !!selectedRunId,
@@ -108,10 +120,26 @@ export const TraceDiagnosis: React.FC = () => {
   useEffect(() => {
     setShrinkResult(null);
     setHardeningResult(null);
+    setDiagnosisError(null);
     if (selectedRunId) {
+      let active = true;
+      setDiagnosisLoading(true);
       diagnoseRun(selectedRunId)
-        .then((diag) => setDiagnosisData(diag))
-        .catch(() => setDiagnosisData(null));
+        .then((diag) => {
+          if (active) setDiagnosisData(diag);
+        })
+        .catch(() => {
+          if (active) {
+            setDiagnosisData(null);
+            setDiagnosisError('Unable to load diagnosis for this run.');
+          }
+        })
+        .finally(() => {
+          if (active) setDiagnosisLoading(false);
+        });
+      return () => {
+        active = false;
+      };
     }
   }, [selectedRunId]);
 
@@ -301,6 +329,28 @@ export const TraceDiagnosis: React.FC = () => {
       </div>
 
       {/* Run Metadata Header Card */}
+      {(runsListError || runError) && (
+        <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center justify-between gap-3">
+          <span>Unable to load runs or trace details. Please retry.</span>
+          <button
+            type="button"
+            onClick={() => {
+              refetchRunsList();
+              if (selectedRunId) refetchRun();
+            }}
+            className="px-3 py-1 bg-rose-900/70 hover:bg-rose-800 rounded text-white font-semibold shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {(runsListLoading || runLoading) && !runsListError && !runError && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-8 text-center text-sm text-slate-400">
+          Loading traces...
+        </div>
+      )}
+
       {currentRun && (
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-sm">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -534,8 +584,14 @@ export const TraceDiagnosis: React.FC = () => {
                   </div>
                 )}
               </div>
-            ) : (
+            ) : diagnosisError ? (
+              <div className="p-3 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
+                {diagnosisError}
+              </div>
+            ) : diagnosisLoading ? (
               <div className="text-slate-500 text-xs">Loading diagnosis...</div>
+            ) : (
+              <div className="text-slate-500 text-xs">Select a run to view diagnosis.</div>
             )}
           </div>
 
@@ -558,6 +614,12 @@ export const TraceDiagnosis: React.FC = () => {
             >
               {shrinkMutation.isPending ? 'Finding minimal set...' : 'Find minimal fault set'}
             </button>
+
+            {shrinkMutation.isError && (
+              <div className="p-2.5 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
+                {(shrinkMutation.error as Error)?.message || 'Unable to isolate minimal fault set.'}
+              </div>
+            )}
 
             {shrinkResult && (
               <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 space-y-2 text-xs">
@@ -615,6 +677,12 @@ export const TraceDiagnosis: React.FC = () => {
             >
               {hardenMutation.isPending ? 'Hardening and re-running...' : 'Auto-harden policy and verify'}
             </button>
+
+            {hardenMutation.isError && (
+              <div className="p-2.5 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
+                {(hardenMutation.error as Error)?.message || 'Unable to harden policy.'}
+              </div>
+            )}
 
             {hardeningResult && (
               <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 space-y-3 text-xs">

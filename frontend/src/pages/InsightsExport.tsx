@@ -99,7 +99,12 @@ export const InsightsExport: React.FC = () => {
   const effectiveScope = reportScope === 'current' ? 'all' : (reportScope === 'latest' ? 'latest' : undefined);
   const effectiveRunId = reportScope === 'selected' ? selectedRunId : undefined;
 
-  const { data: reportData, isLoading: isReportLoading } = useQuery({
+  const {
+    data: reportData,
+    isLoading: isReportLoading,
+    isError: isReportError,
+    refetch: refetchReport,
+  } = useQuery({
     queryKey: ['report-data', effectiveScope, effectiveRunId],
     queryFn: () => fetchReport(effectiveScope, effectiveRunId),
     staleTime: 0,
@@ -296,6 +301,25 @@ export const InsightsExport: React.FC = () => {
           </div>
 
           {/* Prediction Output */}
+          {riskEstimateQuery.isError && (
+            <div className="p-3 rounded-lg bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center justify-between gap-2">
+              <span>Unable to calculate risk estimate.</span>
+              <button
+                type="button"
+                onClick={() => riskEstimateQuery.refetch()}
+                className="px-2.5 py-1 bg-rose-900/70 hover:bg-rose-800 rounded text-white font-semibold shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {riskEstimateQuery.isLoading && !riskEstimateQuery.isError && (
+            <div className="p-4 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-400 text-center">
+              Calculating risk estimate...
+            </div>
+          )}
+
           {prediction && (
             <div className="p-4 bg-slate-950 rounded-lg border border-slate-800 space-y-4">
               {/* Side-by-side: Model Estimate vs Simulated Check */}
@@ -568,6 +592,17 @@ export const InsightsExport: React.FC = () => {
           <div className="py-12 text-center text-xs text-slate-500">
             Generating reliability report...
           </div>
+        ) : isReportError ? (
+          <div className="p-4 rounded-lg bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center justify-between gap-3">
+            <span>Unable to load reliability report.</span>
+            <button
+              type="button"
+              onClick={() => refetchReport()}
+              className="px-3 py-1 bg-rose-900/70 hover:bg-rose-800 rounded text-white font-semibold shrink-0"
+            >
+              Retry
+            </button>
+          </div>
         ) : !reportData ? (
           <div className="py-12 text-center text-xs text-slate-500">
             No report data available for this scope. Head over to Run Lab to launch a test.
@@ -763,6 +798,11 @@ export const InsightsExport: React.FC = () => {
               onChange={(e) => setClearInput(e.target.value)}
               className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded text-white text-xs font-mono"
             />
+            {clearMutation.isError && (
+              <div className="p-2.5 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
+                {(clearMutation.error as Error)?.message || 'Unable to clear run history.'}
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 onClick={() => setConfirmClearOpen(false)}

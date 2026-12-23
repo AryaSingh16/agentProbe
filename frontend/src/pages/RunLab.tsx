@@ -67,7 +67,12 @@ export const RunLab: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Fetch scenarios, cassettes, & health
-  const { data: scenarios, isLoading: scenariosLoading } = useQuery({
+  const {
+    data: scenarios,
+    isLoading: scenariosLoading,
+    isError: scenariosError,
+    refetch: refetchScenarios,
+  } = useQuery({
     queryKey: ['scenarios'],
     queryFn: fetchScenarios,
   });
@@ -83,7 +88,7 @@ export const RunLab: React.FC = () => {
   });
 
   // Matrix status query
-  const { data: matrixStatus } = useQuery({
+  const { data: matrixStatus, isError: matrixStatusError } = useQuery({
     queryKey: ['matrix-job', activeMatrixJobId],
     queryFn: () => (activeMatrixJobId ? fetchMatrixJob(activeMatrixJobId) : null),
     enabled: !!activeMatrixJobId,
@@ -246,6 +251,26 @@ export const RunLab: React.FC = () => {
         </div>
       )}
 
+      {matrixStatusError && (
+        <div className="p-4 rounded-lg bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          <span>Unable to load matrix job progress.</span>
+        </div>
+      )}
+
+      {scenariosError && (
+        <div className="p-4 rounded-lg bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center justify-between gap-3">
+          <span>Unable to load scenarios. Please check connectivity and retry.</span>
+          <button
+            type="button"
+            onClick={() => refetchScenarios()}
+            className="px-3 py-1 bg-rose-900/70 hover:bg-rose-800 rounded text-white font-semibold shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Matrix Job Progress Banner */}
       {matrixStatus && (() => {
         const totalRuns = Math.max(1, matrixStatus.total_runs || 1);
@@ -292,6 +317,11 @@ export const RunLab: React.FC = () => {
           </h2>
 
           <div className="space-y-2">
+            {scenariosLoading && (
+              <div className="p-4 rounded-lg border border-slate-800 bg-slate-950/60 text-xs text-slate-400 text-center">
+                Loading scenarios...
+              </div>
+            )}
             {scenarios?.map((s) => (
               <div
                 key={s.scenario_id}
