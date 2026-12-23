@@ -1,13 +1,18 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { BrowserRouter, Routes, Route, NavLink, Link } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { Overview } from './pages/Overview';
-import { RunLab } from './pages/RunLab';
-import { TraceDiagnosis } from './pages/TraceDiagnosis';
-import { InsightsExport } from './pages/InsightsExport';
 import { fetchHealth } from './api';
 import { AdminTokenProvider } from './components/AdminTokenContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
+
+const Overview = lazy(() => import('./pages/Overview').then((m) => ({ default: m.Overview })));
+const RunLab = lazy(() => import('./pages/RunLab').then((m) => ({ default: m.RunLab })));
+const TraceDiagnosis = lazy(() => import('./pages/TraceDiagnosis').then((m) => ({ default: m.TraceDiagnosis })));
+const InsightsExport = lazy(() => import('./pages/InsightsExport').then((m) => ({ default: m.InsightsExport })));
+
+const PageLoader: React.FC = () => (
+  <div className="py-16 text-center text-sm text-slate-400">Loading page...</div>
+);
 import {
   Activity,
   AlertOctagon,
@@ -177,12 +182,14 @@ export const AppContent: React.FC = () => {
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <ErrorBoundary>
-          <Routes>
-            <Route path="/" element={<Overview />} />
-            <Route path="/lab" element={<RunLab />} />
-            <Route path="/trace" element={<TraceDiagnosis />} />
-            <Route path="/insights" element={<InsightsExport />} />
-          </Routes>
+          <Suspense fallback={<PageLoader />}>
+            <Routes>
+              <Route path="/" element={<Overview />} />
+              <Route path="/lab" element={<RunLab />} />
+              <Route path="/trace" element={<TraceDiagnosis />} />
+              <Route path="/insights" element={<InsightsExport />} />
+            </Routes>
+          </Suspense>
         </ErrorBoundary>
       </main>
 
