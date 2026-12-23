@@ -77,13 +77,28 @@ class DatabaseManager:
             return Path(path_str).resolve()
         return None
 
+    def _create_engine(self):
+        is_sqlite = "sqlite" in self.db_url
+        connect_args = {"check_same_thread": False, "timeout": 5.0} if is_sqlite else {}
+        engine = create_engine(self.db_url, connect_args=connect_args)
+        if is_sqlite:
+            from sqlalchemy import event
+
+            @event.listens_for(engine, "connect")
+            def _set_sqlite_pragmas(dbapi_connection, _connection_record):
+                cursor = dbapi_connection.cursor()
+                cursor.execute("PRAGMA journal_mode=WAL")
+                cursor.execute("PRAGMA busy_timeout=5000")
+                cursor.close()
+        return engine
+
     def _init_db(self):
         file_path = self._get_sqlite_filepath()
         if file_path:
             file_path.parent.mkdir(parents=True, exist_ok=True)
 
         try:
-            self.engine = create_engine(self.db_url, connect_args={"check_same_thread": False} if "sqlite" in self.db_url else {})
+            self.engine = self._create_engine()
             SQLModel.metadata.create_all(self.engine)
             # Additive migration: check if 'source' and 'batch_id' exist in 'runs'
             from sqlalchemy import text
@@ -119,7 +134,7 @@ class DatabaseManager:
                     logger.error(f"Failed to move corrupted db: {move_err}")
 
             # Re-initialize clean engine and tables
-            self.engine = create_engine(self.db_url, connect_args={"check_same_thread": False} if "sqlite" in self.db_url else {})
+            self.engine = self._create_engine()
             SQLModel.metadata.create_all(self.engine)
             self._ensure_active_matrix_unique_index()
 

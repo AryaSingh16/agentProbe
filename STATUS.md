@@ -19,6 +19,7 @@
 - **2.1 Fail stale matrix jobs on startup**: Added `db_manager.fail_stale_matrix_jobs()` and invoked it during FastAPI `lifespan` startup. Verified: 66/66 backend tests, 14/14 frontend tests, build passed.
 - **2.2 Race-safe single active matrix job & legacy duplicate cleanup**: `_init_db()` calls `fail_stale_matrix_jobs()` BEFORE creating partial unique index `uq_single_active_matrix_job`. Added `try_create_matrix_job()` using a thread lock + `BEGIN IMMEDIATE` + `IntegrityError` handling, and wired `POST /api/matrix` to it. Tested migrating a DB with duplicate active rows and 8 concurrent threads. Verified: 68/68 backend tests, 14/14 frontend tests, build passed.
 - **2.3 Bounded `_metrics_cache` and `_recent_inserts`**: Converted both to thread-safe `OrderedDict`s (`MAX_METRICS_CACHE_SIZE=64` LRU, `MAX_RECENT_INSERTS_SIZE=1024` with expired-entry pruning). Verified: 69/69 backend tests, 14/14 frontend tests, build passed.
+- **2.4 SQLite WAL and busy timeout**: Extracted `_create_engine()` in `backend/app/db.py` (used by both init and corrupt-DB recovery) with `timeout=5.0` and a SQLAlchemy `connect` listener setting `PRAGMA journal_mode=WAL` and `PRAGMA busy_timeout=5000`. Verified: 70/70 backend tests, 14/14 frontend tests, build passed.
 
 ## Skipped / Reverted / Remaining Advisories
 - **Remaining dev-only npm advisories (8 total, breaking major bumps skipped per decision #2)**:

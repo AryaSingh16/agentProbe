@@ -155,3 +155,19 @@ def test_metrics_cache_and_recent_inserts_are_bounded():
     assert len(api_module._recent_inserts) <= api_module.MAX_RECENT_INSERTS_SIZE
 
 
+# --- Issue 2.4: Enable SQLite WAL and busy timeout ---
+
+def test_sqlite_enables_wal_and_busy_timeout(tmp_path: Path):
+    db_path = tmp_path / "wal_check.db"
+    mgr = DatabaseManager(db_url=f"sqlite:///{db_path.as_posix()}")
+    try:
+        with mgr.engine.connect() as conn:
+            journal_mode = conn.execute(text("PRAGMA journal_mode")).scalar()
+            busy_timeout = conn.execute(text("PRAGMA busy_timeout")).scalar()
+            assert str(journal_mode).lower() == "wal"
+            assert busy_timeout == 5000
+    finally:
+        mgr.close()
+
+
+
