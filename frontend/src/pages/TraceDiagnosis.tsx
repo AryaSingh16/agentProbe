@@ -110,7 +110,11 @@ export const TraceDiagnosis: React.FC = () => {
   });
 
   // Compare Run Query
-  const { data: compareRun } = useQuery({
+  const {
+    data: compareRun,
+    isLoading: compareRunLoading,
+    isError: compareRunError,
+  } = useQuery({
     queryKey: ['run', compareRunId],
     queryFn: () => (compareRunId ? fetchRun(compareRunId) : null),
     enabled: !!compareRunId && isCompareMode,
@@ -317,6 +321,7 @@ export const TraceDiagnosis: React.FC = () => {
           <div className="mt-4 pt-4 border-t border-slate-800 flex items-center gap-3">
             <span className="text-xs text-indigo-300 font-medium">Compare with:</span>
             <select
+              aria-label="Compare with run"
               value={compareRunId}
               onChange={(e) => setCompareRunId(e.target.value)}
               className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-xs"
@@ -403,6 +408,111 @@ export const TraceDiagnosis: React.FC = () => {
               <span className="px-2 py-0.5 rounded bg-rose-950/60 border border-rose-800 text-rose-300 text-xs font-medium">
                 {getFailureClassLabel(currentRun.grader_result.failure_class)}
               </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Side-by-side Run Comparison Card */}
+      {isCompareMode && currentRun && compareRunId && (
+        <div className="bg-slate-900/90 border border-indigo-800/70 rounded-xl p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+              <GitCompare className="w-4 h-4 text-indigo-400" /> Run comparison
+            </h2>
+            <span className="text-xs text-slate-400">
+              {formatRunId(currentRun.id)} vs {formatRunId(compareRunId)}
+            </span>
+          </div>
+
+          {compareRunLoading && (
+            <div className="py-4 text-center text-xs text-slate-400">Loading comparison run...</div>
+          )}
+
+          {compareRunError && (
+            <div className="p-3 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
+              Unable to load comparison run.
+            </div>
+          )}
+
+          {compareRun && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400">
+                    <th className="py-2 px-3 font-semibold">Metric</th>
+                    <th className="py-2 px-3 font-semibold text-indigo-300">{formatRunId(currentRun.id)}</th>
+                    <th className="py-2 px-3 font-semibold text-emerald-300">{formatRunId(compareRun.id)}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Verdict</td>
+                    <td className="py-2 px-3">{getVerdictBadge(currentRun.grader_result.verdict)}</td>
+                    <td className="py-2 px-3">{getVerdictBadge(compareRun.grader_result.verdict)}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Scenario</td>
+                    <td className="py-2 px-3 text-slate-200">{getScenarioLabel(currentRun.scenario_id)}</td>
+                    <td className="py-2 px-3 text-slate-200">{getScenarioLabel(compareRun.scenario_id)}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Policy</td>
+                    <td className="py-2 px-3 text-slate-200">{getPolicyLabel(currentRun.agent_type)}</td>
+                    <td className="py-2 px-3 text-slate-200">{getPolicyLabel(compareRun.agent_type)}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Seed</td>
+                    <td className="py-2 px-3 text-slate-200">{currentRun.seed}</td>
+                    <td className="py-2 px-3 text-slate-200">{compareRun.seed}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Failure category</td>
+                    <td className="py-2 px-3 text-slate-200">{getFailureClassLabel(currentRun.grader_result.failure_class || 'NONE')}</td>
+                    <td className="py-2 px-3 text-slate-200">{getFailureClassLabel(compareRun.grader_result.failure_class || 'NONE')}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Actions</td>
+                    <td className="py-2 px-3 text-slate-200">{currentRun.metrics.tool_calls}</td>
+                    <td className="py-2 px-3 text-slate-200">{compareRun.metrics.tool_calls}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Errors</td>
+                    <td className="py-2 px-3 text-slate-200">{currentRun.metrics.tool_errors}</td>
+                    <td className="py-2 px-3 text-slate-200">{compareRun.metrics.tool_errors}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Faults recovered</td>
+                    <td className="py-2 px-3 text-slate-200">{currentRun.metrics.faults_recovered} of {currentRun.metrics.faults_encountered}</td>
+                    <td className="py-2 px-3 text-slate-200">{compareRun.metrics.faults_recovered} of {compareRun.metrics.faults_encountered}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Max retries</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.max_retries !== compareRun.policy_config.max_retries ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{currentRun.policy_config.max_retries}</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.max_retries !== compareRun.policy_config.max_retries ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{compareRun.policy_config.max_retries}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Validate schema</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.validate_schema !== compareRun.policy_config.validate_schema ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{currentRun.policy_config.validate_schema ? 'On' : 'Off'}</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.validate_schema !== compareRun.policy_config.validate_schema ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{compareRun.policy_config.validate_schema ? 'On' : 'Off'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Isolate prompt instructions</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.treat_output_as_data !== compareRun.policy_config.treat_output_as_data ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{currentRun.policy_config.treat_output_as_data ? 'On' : 'Off'}</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.treat_output_as_data !== compareRun.policy_config.treat_output_as_data ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{compareRun.policy_config.treat_output_as_data ? 'On' : 'Off'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Verify postconditions</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.verify_postconditions !== compareRun.policy_config.verify_postconditions ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{currentRun.policy_config.verify_postconditions ? 'On' : 'Off'}</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.verify_postconditions !== compareRun.policy_config.verify_postconditions ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{compareRun.policy_config.verify_postconditions ? 'On' : 'Off'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Duration</td>
+                    <td className="py-2 px-3 text-slate-200">{currentRun.metrics.execution_time_ms} ms</td>
+                    <td className="py-2 px-3 text-slate-200">{compareRun.metrics.execution_time_ms} ms</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           )}
         </div>
