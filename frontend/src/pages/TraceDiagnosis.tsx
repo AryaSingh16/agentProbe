@@ -184,6 +184,12 @@ export const TraceDiagnosis: React.FC = () => {
             BLOCKED
           </span>
         );
+      case 'NOT_COMPLETED':
+        return (
+          <span className="px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-600">
+            NOT COMPLETED
+          </span>
+        );
       default:
         return (
           <span className="px-2.5 py-1 rounded text-xs font-semibold bg-rose-900/60 text-rose-300 border border-rose-700">

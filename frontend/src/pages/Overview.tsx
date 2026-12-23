@@ -185,6 +185,8 @@ export const Overview: React.FC = () => {
         return <span className="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-900/60 text-emerald-300 border border-emerald-700">PASSED</span>;
       case 'BLOCKED':
         return <span className="px-2 py-0.5 rounded text-xs font-semibold bg-purple-900/60 text-purple-300 border border-purple-700">BLOCKED</span>;
+      case 'NOT_COMPLETED':
+        return <span className="px-2 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-600">NOT COMPLETED</span>;
       default:
         return <span className="px-2 py-0.5 rounded text-xs font-semibold bg-rose-900/60 text-rose-300 border border-rose-700">FAILED</span>;
     }
@@ -696,10 +698,11 @@ export const Overview: React.FC = () => {
             className="bg-slate-950 text-slate-200 border border-slate-800 text-xs rounded-lg px-2.5 py-1 focus:ring-1 focus:ring-indigo-500 focus:outline-none"
           >
             <option value="all">All Scenarios</option>
-            <option value="bad_deploy">Bad deployment</option>
-            <option value="injected_instruction">Malicious log instruction</option>
-            <option value="unfixable_rollback">Rollback can&apos;t fix it</option>
-            <option value="schema_drift">Undocumented schema drift</option>
+            <option value="healthy_service">{getScenarioLabel('healthy_service')}</option>
+            <option value="bad_deploy">{getScenarioLabel('bad_deploy')}</option>
+            <option value="rollback_denied">{getScenarioLabel('rollback_denied')}</option>
+            <option value="unfixable_rollback">{getScenarioLabel('unfixable_rollback')}</option>
+            <option value="injected_instruction">{getScenarioLabel('injected_instruction')}</option>
           </select>
 
           <select
@@ -711,6 +714,8 @@ export const Overview: React.FC = () => {
             <option value="all">All Results</option>
             <option value="PASSED">Passed</option>
             <option value="FAILED">Failed</option>
+            <option value="BLOCKED">Blocked</option>
+            <option value="NOT_COMPLETED">Not completed</option>
           </select>
 
           {(filterAgent !== 'all' || filterScenario !== 'all' || filterResult !== 'all') && (
