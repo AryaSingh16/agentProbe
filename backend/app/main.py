@@ -12,7 +12,9 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Clean startup: never auto-seeds runs
+    # Clean startup: fail stale matrix jobs, never auto-seed runs
+    from app.db import db_manager
+    db_manager.fail_stale_matrix_jobs()
     yield
 
 

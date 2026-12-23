@@ -293,6 +293,25 @@ class DatabaseManager:
         with self.get_session() as session:
             return session.get(MatrixJobRecord, job_id)
 
+    def fail_stale_matrix_jobs(self) -> int:
+        """Mark any leftover pending/running matrix jobs as failed (e.g. after crash/restart)."""
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        count = 0
+        with self.get_session() as session:
+            stale_jobs = session.exec(
+                select(MatrixJobRecord).where(MatrixJobRecord.status.in_(["pending", "running"]))
+            ).all()
+            for job in stale_jobs:
+                job.status = "failed"
+                job.completed_at = now_iso
+                session.add(job)
+                count += 1
+            if count:
+                session.commit()
+                self.data_version += 1
+                logger.warning("Marked %d stale matrix job(s) as failed.", count)
+        return count
+
     def _record_to_response(self, r: RunRecord) -> RunResponse:
         policy = PolicyConfig(**json.loads(r.policy_json))
         faults = [FaultSpec(**f) for f in json.loads(r.fault_schedule_json)]
