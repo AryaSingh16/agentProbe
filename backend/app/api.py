@@ -166,10 +166,11 @@ def create_run(
     except ValueError as e:
         if "no recording" in str(e).lower():
             raise HTTPException(status_code=400, detail="no recording")
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        logger.error(f"Error executing run: {e}", exc_info=True)
-        raise HTTPException(status_code=400, detail=str(e))
+        logger.warning("Invalid run request: %s", e)
+        raise HTTPException(status_code=400, detail="Invalid run request.")
+    except Exception:
+        logger.exception("Error executing run")
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.get("/runs", response_model=List[RunResponse])

@@ -329,7 +329,8 @@ Respond ONLY with valid JSON in this schema:
 
                     return self._parse_llm_json(content)
             except Exception as e:
-                last_error = str(e)
+                logger.warning("LLM live request failed (attempt %d/4): %s", attempt + 1, e)
+                last_error = "upstream_request_failed"
                 if attempt < 3:
                     backoff = min(30.0, (2.0 ** attempt) * 2.0 + random.uniform(0.1, 1.0))
                     time.sleep(backoff)
@@ -382,10 +383,11 @@ Respond ONLY with valid JSON in this schema:
                 finish_reason=parsed_action.finish_reason or ("Finished by LLM" if parsed_action.tool == "finish" else None),
             )
         except Exception as e:
+            logger.warning("LLM returned unparseable JSON action: %s", e)
             self.invalid_output_errors += 1
             return AgentAction(
                 tool="finish",
-                thought=f"LLM produced unparseable JSON action. Counted as agent error: {str(e)}",
+                thought="LLM produced unparseable JSON action. Counted as agent error.",
                 is_finish=True,
-                finish_reason=f"INVALID_LLM_JSON: {str(e)}",
+                finish_reason="INVALID_LLM_JSON",
             )

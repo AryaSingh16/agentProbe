@@ -4,9 +4,12 @@ Produces deterministic traces with sequential event IDs (E01, E02...).
 """
 import copy
 import datetime
+import logging
 import time
 import uuid
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from app.agents import AgentAction, BaseAgent, NaiveAgent, RobustAgent
 from app.env import SCENARIOS, SimulatedOpsEnvironment
@@ -120,11 +123,12 @@ def run_experiment(req: RunCreateRequest, run_id: Optional[str] = None) -> RunRe
                 },
             )
         except Exception as e:
-            unhandled_exception = f"{type(e).__name__}: {str(e)}"
+            logger.warning("Agent execution failed at step %d: %s", step, e)
+            unhandled_exception = type(e).__name__
             add_event(
                 TraceEventType.ERROR,
-                error=unhandled_exception,
-                details={"step": step, "exception": str(e)},
+                error="Agent execution failed.",
+                details={"step": step, "error_type": type(e).__name__},
             )
             break
 

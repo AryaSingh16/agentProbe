@@ -204,3 +204,33 @@ def test_input_caps_reject_oversized_lists_seeds_and_strings():
         "seed_count": 50,
     }).status_code == 422
 
+
+# --- Issue 1.4: Never return str(e) to clients ---
+
+def test_errors_never_leak_exception_text(monkeypatch):
+    import app.api as api_module
+
+    def boom_value(_req):
+        raise ValueError("SECRET_INTERNAL_VALUE_PATH_XYZ")
+
+    def boom_runtime(_req):
+        raise RuntimeError("SECRET_DB_CREDENTIAL_XYZ")
+
+    monkeypatch.setattr(api_module, "run_experiment", boom_value)
+    r1 = client.post("/api/runs", json={"scenario_id": "bad_deploy", "agent_type": "robust", "seed": 900})
+    assert r1.status_code == 400
+    assert "SECRET_INTERNAL_VALUE_PATH_XYZ" not in r1.text
+
+    monkeypatch.setattr(api_module, "run_experiment", boom_runtime)
+    r2 = client.post("/api/runs", json={"scenario_id": "bad_deploy", "agent_type": "robust", "seed": 901})
+    assert r2.status_code == 500
+    assert "SECRET_DB_CREDENTIAL_XYZ" not in r2.text
+
+    # Global unhandled exception handler
+    no_raise_client = TestClient(app, raise_server_exceptions=False)
+    monkeypatch.setattr(api_module.db_manager, "list_runs", lambda **_kw: (_ for _ in ()).throw(RuntimeError("SECRET_UNHANDLED_XYZ")))
+    r3 = no_raise_client.get("/api/runs")
+    assert r3.status_code == 500
+    assert "SECRET_UNHANDLED_XYZ" not in r3.text
+
+
