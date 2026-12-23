@@ -439,9 +439,11 @@ def generate_structured_report(runs: List[RunResponse], scope_name: str = "Curre
         if len(findings) >= 3:
             break
 
-    # d) Agent comparison
+    # d) Agent comparison (completed runs only, matching aggs.total_runs)
     agent_map = {"naive": [], "robust": [], "llm": []}
     for r in runs:
+        if r.grader_result.verdict == "NOT_COMPLETED":
+            continue
         n_ag = DeterministicGrader.normalize_agent_name(r.agent_type)
         if n_ag in agent_map:
             agent_map[n_ag].append(r)

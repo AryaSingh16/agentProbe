@@ -72,3 +72,36 @@ def test_diagnosis_does_not_claim_recovery_when_tool_result_is_timeout_error():
     diag = DiagnosisEngine.diagnose_run(run)
     joined = " ".join(diag.observed_facts).lower()
     assert "recovered by e03" not in joined
+
+
+def test_structured_report_agent_comparison_sums_to_total_completed_runs():
+    def _run(run_id: str, agent: str, verdict: str) -> RunResponse:
+        return RunResponse(
+            id=run_id,
+            scenario_id="bad_deploy",
+            agent_type=agent,
+            policy_config=_base_policy(),
+            seed=1,
+            fault_schedule=[],
+            trace=[],
+            grader_result=GraderResult(
+                verdict=verdict,
+                goal_achieved=(verdict == "PASSED"),
+                evidence_found=[],
+                evidence_required=[],
+                failure_class="NONE" if verdict == "PASSED" else "AGENT_ERROR",
+                failure_reasons=[],
+            ),
+            metrics=RunMetrics(),
+            created_at="2026-01-01T00:00:00Z",
+        )
+
+    runs = [
+        _run("r1", "naive", "FAILED"),
+        _run("r2", "robust", "PASSED"),
+        _run("r3", "robust", "NOT_COMPLETED"),
+    ]
+    report = generate_structured_report(runs, scope_name="Current scope")
+    comp_total = sum(row["runs"] for row in report["agent_comparison"])
+    assert comp_total == report["total_runs"], f"Expected agent_comparison sum ({comp_total}) == total_runs ({report['total_runs']})"
+

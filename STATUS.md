@@ -28,6 +28,7 @@
 - **P0-2 & P0-3 Overview filters & `NOT COMPLETED` verdict badge**: Replaced nonexistent `schema_drift` with all 5 real scenarios in Overview's Recent Runs filter, added `BLOCKED` and `NOT_COMPLETED` result filter options, and added explicit `NOT_COMPLETED` badge styling on Overview and Trace & Diagnosis (instead of falling through to red `FAILED`). Deferred live LLM bugs logged in `LIVE_LLM_NOTES.md`. Verified: 24/24 frontend tests, build passed.
 - **P0-1 Trace Compare Run view**: Rendered side-by-side **Run comparison** table (verdict, scenario, policy, seed, failure category, actions, errors, faults recovered, highlighted policy diffs, duration) with loading/error states when a compare run is selected in `TraceDiagnosis.tsx`. Verified: 25/25 frontend tests, build passed.
 - **P0-4 Diagnosis false recovery claim**: Fixed `DiagnosisEngine` (`backend/app/diagnosis.py`) so `tool_result` events with `details.is_fault` or error payloads/strings are never treated as recovering a prior fault. Verified: 71/71 backend tests passed.
+- **P0-6 Report agent comparison count mismatch**: Excluded `NOT_COMPLETED` runs from `agent_comparison` in `backend/app/report.py` so row sums match `aggs.total_runs`. Verified: 72/72 backend tests, 25/25 frontend tests, build passed.
 - **Final Verification**:
   - Backend tests: `70 passed, 15 warnings in 17.76s` (`cd backend && PYTHONPATH=. ../.venv/Scripts/python.exe -m pytest -q`)
   - Frontend tests: `6 passed test files, 19 passed tests` (`npm.cmd --prefix frontend test`)
