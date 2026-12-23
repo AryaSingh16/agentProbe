@@ -388,15 +388,6 @@ def _execute_matrix_job(job_id: str, req: MatrixJobRequest):
 @router.post("/matrix", dependencies=[Depends(rate_limit_sensitive), Depends(require_admin_token)])
 def start_matrix_job(req: MatrixJobRequest, background_tasks: BackgroundTasks):
     """Start an evaluation matrix across policies, scenarios, and fault types."""
-    # Check if a matrix job is currently pending or running
-    with db_manager.get_session() as session:
-        active = session.exec(select(MatrixJobRecord).where(MatrixJobRecord.status.in_(["pending", "running"]))).all()
-        if active:
-            raise HTTPException(
-                status_code=409,
-                detail=f"A matrix job ({active[0].id}) is already currently running. Please wait for it to complete.",
-            )
-
     from app.llm import has_cassette
     active_seeds = req.seeds if (req.seeds and len(req.seeds) > 0) else [req.seed + i for i in range(req.seed_count)]
     total_runs = 0
@@ -423,7 +414,12 @@ def start_matrix_job(req: MatrixJobRequest, background_tasks: BackgroundTasks):
         config_json=json.dumps(req.model_dump()),
         created_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
     )
-    db_manager.save_matrix_job(job_record)
+    active_job_id = db_manager.try_create_matrix_job(job_record)
+    if active_job_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"A matrix job ({active_job_id}) is already currently running. Please wait for it to complete.",
+        )
     background_tasks.add_task(_execute_matrix_job, job_id, req)
 
     return {
