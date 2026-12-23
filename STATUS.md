@@ -13,6 +13,7 @@
 - **1.2 Admin token UI prompt (frontend)**: Added pure in-memory `AdminTokenContext` modal and `ApiError` with status handling; `401` prompts for `X-Admin-Token` and retries clear history, matrix jobs, live LLM runs, and shrinking live LLM runs. Verified zero `VITE_ADMIN_TOKEN` references in frontend source. Verified: 61/61 backend tests, 14/14 frontend tests, build passed.
 - **1.3 Rate limiting & input caps**: Added bounded thread-safe per-IP sliding-window limiter (`backend/app/rate_limit.py`) on all 9 POST/DELETE routes (`RATE_LIMIT_POST_PER_MIN=60`, `RATE_LIMIT_SENSITIVE_PER_MIN=15` for matrix/delete/live-LLM). Added autouse `conftest.py` reset fixture so tests don't hit 429. Capped list sizes, seed ranges/counts, fault schedule length, and string lengths across `schemas.py` and `api.py`. Verified: 63/63 backend tests, 14/14 frontend tests, build passed.
 - **1.4 Error sanitization**: Removed `detail=str(e)` in `api.py`, added global FastAPI unhandled exception handler in `main.py`, and sanitized exception strings in `llm.py`, `runner.py`, and `agents.py` while logging details server-side. Verified: 64/64 backend tests, 14/14 frontend tests, build passed.
+- **1.5 Production npm audit (`react-router-dom` v7)**: Upgraded `react-router-dom` to `^7.18.8`. `npm audit --omit=dev` now reports **0 vulnerabilities**. Verified: 64/64 backend tests, 14/14 frontend tests, build passed.
 
 ## Skipped / Reverted / Remaining Advisories
 *(Updated as encountered)*
