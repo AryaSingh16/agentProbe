@@ -7,8 +7,10 @@ import datetime
 import json
 import logging
 import os
+import threading
 import time
 import uuid
+from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
@@ -46,8 +48,27 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["AgentProbe API"])
 
-# Write-invalidated in-memory metrics cache: key -> (data_version, cached_dict)
-_metrics_cache: Dict[str, Any] = {}
+# Write-invalidated bounded in-memory metrics cache: key -> (data_version, cached_dict)
+MAX_METRICS_CACHE_SIZE = 64
+_metrics_cache_lock = threading.Lock()
+_metrics_cache: "OrderedDict[str, Any]" = OrderedDict()
+
+
+def _metrics_cache_get(key: str, data_version: int) -> Optional[Any]:
+    with _metrics_cache_lock:
+        entry = _metrics_cache.get(key)
+        if entry is not None and entry[0] == data_version:
+            _metrics_cache.move_to_end(key)
+            return entry[1]
+        return None
+
+
+def _metrics_cache_set(key: str, value: Any) -> None:
+    with _metrics_cache_lock:
+        _metrics_cache[key] = value
+        _metrics_cache.move_to_end(key)
+        while len(_metrics_cache) > MAX_METRICS_CACHE_SIZE:
+            _metrics_cache.popitem(last=False)
 
 
 class MatrixJobRequest(BaseModel):
@@ -127,7 +148,33 @@ def list_cassettes():
     return list(unique.values())
 
 
-_recent_inserts: Dict[str, float] = {}
+MAX_RECENT_INSERTS_SIZE = 1024
+_RECENT_INSERT_WINDOW_SECONDS = 1.0
+_recent_inserts_lock = threading.Lock()
+_recent_inserts: "OrderedDict[str, float]" = OrderedDict()
+
+
+def _is_recent_duplicate(key: str, now: float) -> bool:
+    with _recent_inserts_lock:
+        last_time = _recent_inserts.get(key)
+        if last_time is not None and (now - last_time) < _RECENT_INSERT_WINDOW_SECONDS:
+            return True
+        if last_time is not None:
+            del _recent_inserts[key]
+        return False
+
+
+def _record_recent_insert(key: str, now: float) -> None:
+    cutoff = now - _RECENT_INSERT_WINDOW_SECONDS
+    with _recent_inserts_lock:
+        # Prune expired entries first
+        expired = [k for k, ts in _recent_inserts.items() if ts <= cutoff]
+        for k in expired:
+            del _recent_inserts[k]
+        _recent_inserts[key] = now
+        _recent_inserts.move_to_end(key)
+        while len(_recent_inserts) > MAX_RECENT_INSERTS_SIZE:
+            _recent_inserts.popitem(last=False)
 
 
 @router.post("/runs", response_model=RunResponse, dependencies=[Depends(rate_limit_post)])
@@ -151,8 +198,7 @@ def create_run(
     # Reject duplicate rapid-fire inserts (identical request within 1.0 second)
     now = time.time()
     dedup_key = f"{req.scenario_id}:{req.agent_type}:{req.fault_type}:{req.fault_intensity}:{req.seed}"
-    last_time = _recent_inserts.get(dedup_key)
-    if last_time and (now - last_time) < 1.0:
+    if _is_recent_duplicate(dedup_key, now):
         raise HTTPException(
             status_code=429,
             detail="Duplicate rapid-fire run request rejected (<1.0s)."
@@ -161,7 +207,7 @@ def create_run(
     try:
         run_res = run_experiment(req)
         db_manager.save_run(run_res, source="user")
-        _recent_inserts[dedup_key] = now
+        _record_recent_insert(dedup_key, now)
         return run_res
     except ValueError as e:
         if "no recording" in str(e).lower():
@@ -225,8 +271,9 @@ def get_metrics(
     Uses write-invalidated caching (version-keyed) for instant O(1) response.
     """
     cache_key = f"{scenario_id or 'all'}"
-    if cache_key in _metrics_cache and _metrics_cache[cache_key][0] == db_manager.data_version:
-        return _metrics_cache[cache_key][1]
+    cached = _metrics_cache_get(cache_key, db_manager.data_version)
+    if cached is not None:
+        return cached
 
     all_runs = db_manager.list_all_runs()
 
@@ -276,7 +323,7 @@ def get_metrics(
         "last_run": last_run_info,
     }
 
-    _metrics_cache[cache_key] = (db_manager.data_version, res)
+    _metrics_cache_set(cache_key, (db_manager.data_version, res))
     return res
 
 
@@ -663,7 +710,9 @@ def clear_history(confirm: bool = Query(default=False)):
             status_code=400,
             detail="Confirmation required to clear history. Pass ?confirm=true query parameter.",
         )
-    _metrics_cache.clear()
-    _recent_inserts.clear()
+    with _metrics_cache_lock:
+        _metrics_cache.clear()
+    with _recent_inserts_lock:
+        _recent_inserts.clear()
     db_manager.clear_runs()
     return {"status": "ok", "message": "All experiment history cleared successfully."}

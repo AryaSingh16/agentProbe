@@ -130,3 +130,28 @@ def test_try_create_matrix_job_is_race_safe(tmp_path: Path):
     finally:
         mgr.close()
 
+
+# --- Issue 2.3: Bound _recent_inserts and _metrics_cache ---
+
+def test_metrics_cache_and_recent_inserts_are_bounded():
+    import app.api as api_module
+
+    # _metrics_cache LRU bound
+    assert hasattr(api_module, "MAX_METRICS_CACHE_SIZE")
+    assert hasattr(api_module, "MAX_RECENT_INSERTS_SIZE")
+    api_module._metrics_cache.clear()
+    for i in range(api_module.MAX_METRICS_CACHE_SIZE + 50):
+        api_module._metrics_cache_set(f"scenario_{i}", (1, {"k": i}))
+    assert len(api_module._metrics_cache) <= api_module.MAX_METRICS_CACHE_SIZE
+    assert "scenario_0" not in api_module._metrics_cache
+
+    # _recent_inserts expiry + size bound
+    api_module._recent_inserts.clear()
+    now = time.time()
+    api_module._record_recent_insert("stale_key", now - 5.0)
+    for i in range(api_module.MAX_RECENT_INSERTS_SIZE + 50):
+        api_module._record_recent_insert(f"key_{i}", now)
+    assert "stale_key" not in api_module._recent_inserts
+    assert len(api_module._recent_inserts) <= api_module.MAX_RECENT_INSERTS_SIZE
+
+
