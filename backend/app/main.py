@@ -16,12 +16,15 @@ async def lifespan(app: FastAPI):
     yield
 
 
+IS_PRODUCTION = os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
+
 app = FastAPI(
     title="AgentProbe API",
     description="Full-stack platform for stress-testing tool-using AI agents with controlled fault injection, minimal-set shrinking, and measured auto-hardening.",
     version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url=None if IS_PRODUCTION else "/docs",
+    redoc_url=None if IS_PRODUCTION else "/redoc",
+    openapi_url=None if IS_PRODUCTION else "/openapi.json",
     lifespan=lifespan,
 )
 
@@ -49,4 +52,6 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 @app.get("/", include_in_schema=False)
 def root():
+    if IS_PRODUCTION:
+        return {"status": "ok", "service": "AgentProbe API"}
     return RedirectResponse(url="/docs")

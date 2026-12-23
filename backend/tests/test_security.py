@@ -234,3 +234,25 @@ def test_errors_never_leak_exception_text(monkeypatch):
     assert "SECRET_UNHANDLED_XYZ" not in r3.text
 
 
+# --- Issue 1.7: Disable /docs in production ---
+
+def test_production_disables_docs_and_openapi(monkeypatch):
+    import importlib
+    import app.main as main_module
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    importlib.reload(main_module)
+    try:
+        prod_client = TestClient(main_module.app)
+        assert prod_client.get("/docs").status_code == 404
+        assert prod_client.get("/redoc").status_code == 404
+        assert prod_client.get("/openapi.json").status_code == 404
+        root_res = prod_client.get("/", follow_redirects=False)
+        assert root_res.status_code == 200
+        assert root_res.json()["status"] == "ok"
+    finally:
+        monkeypatch.setenv("ENVIRONMENT", "development")
+        importlib.reload(main_module)
+
+
+

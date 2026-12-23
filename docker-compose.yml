@@ -5,14 +5,17 @@ services:
       dockerfile: Dockerfile
     container_name: agentprobe-api
     restart: unless-stopped
-    ports:
-      - "${PORT_API:-8000}:8000"
+    expose:
+      - "8000"
     env_file:
       - .env
     environment:
       - ENVIRONMENT=production
       - DATABASE_URL=sqlite:////app/data/agentprobe.db
       - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:${PORT_WEB:-3000}
+      - ADMIN_TOKEN=${ADMIN_TOKEN:-}
+      - RATE_LIMIT_POST_PER_MIN=${RATE_LIMIT_POST_PER_MIN:-60}
+      - RATE_LIMIT_SENSITIVE_PER_MIN=${RATE_LIMIT_SENSITIVE_PER_MIN:-15}
       - LLM_BASE_URL=${LLM_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}
       - LLM_API_KEY=${LLM_API_KEY:-}
       - LLM_MODEL=${LLM_MODEL:-gemini-2.5-flash}
