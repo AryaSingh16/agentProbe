@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import {
+  ApiError,
   diagnoseRun,
   fetchRun,
   fetchRuns,
   hardenRun,
   shrinkRun,
 } from '../api';
+import { useAdminToken } from '../components/AdminTokenContext';
 import {
   Diagnosis,
   HardeningResult,
@@ -49,6 +51,7 @@ import {
 export const TraceDiagnosis: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
+  const { adminToken, requestAdminToken } = useAdminToken();
 
   const urlRunId = searchParams.get('runId');
   const [selectedRunId, setSelectedRunId] = useState<string>(urlRunId || '');
@@ -114,7 +117,18 @@ export const TraceDiagnosis: React.FC = () => {
 
   // Shrink Mutation
   const shrinkMutation = useMutation({
-    mutationFn: (runId: string) => shrinkRun(runId, 20),
+    mutationFn: async (runId: string) => {
+      try {
+        return await shrinkRun(runId, 20, adminToken);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          const token = await requestAdminToken('Enter the admin token to reduce a live model run.');
+          if (!token) throw err;
+          return await shrinkRun(runId, 20, token);
+        }
+        throw err;
+      }
+    },
     onSuccess: (data) => setShrinkResult(data),
   });
 

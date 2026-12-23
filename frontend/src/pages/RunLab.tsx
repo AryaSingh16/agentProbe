@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
+  ApiError,
   createRun,
   fetchCassettes,
   fetchHealth,
@@ -9,6 +10,7 @@ import {
   fetchScenarios,
   startMatrixJob,
 } from '../api';
+import { useAdminToken } from '../components/AdminTokenContext';
 import { PolicyConfig, ScenarioSpec } from '../types';
 import {
   getEvidenceLabel,
@@ -40,6 +42,7 @@ import {
 export const RunLab: React.FC = () => {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { adminToken, requestAdminToken } = useAdminToken();
 
   // Form State
   const [scenarioId, setScenarioId] = useState<string>('bad_deploy');
@@ -107,7 +110,18 @@ export const RunLab: React.FC = () => {
 
   // Run Mutation
   const runMutation = useMutation({
-    mutationFn: createRun,
+    mutationFn: async (payload: Parameters<typeof createRun>[0]) => {
+      try {
+        return await createRun(payload, adminToken);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          const token = await requestAdminToken('Enter the admin token to run a live model.');
+          if (!token) throw err;
+          return await createRun(payload, token);
+        }
+        throw err;
+      }
+    },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['metrics'] });
       queryClient.invalidateQueries({ queryKey: ['recent-runs'] });
@@ -131,7 +145,18 @@ export const RunLab: React.FC = () => {
 
   // Matrix Mutation
   const matrixMutation = useMutation({
-    mutationFn: startMatrixJob,
+    mutationFn: async (payload: Parameters<typeof startMatrixJob>[0]) => {
+      try {
+        return await startMatrixJob(payload, adminToken);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          const token = await requestAdminToken('Enter the admin token to start a matrix evaluation.');
+          if (!token) throw err;
+          return await startMatrixJob(payload, token);
+        }
+        throw err;
+      }
+    },
     onSuccess: (data) => {
       setActiveMatrixJobId(data.job_id);
       setStatusMessage(`Matrix job scheduled across all scenarios and policies.`);

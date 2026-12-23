@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { clearHistory, fetchReport, fetchRuns, predictRisk } from '../api';
+import { ApiError, clearHistory, fetchReport, fetchRuns, predictRisk } from '../api';
+import { useAdminToken } from '../components/AdminTokenContext';
 import {
   PolicyConfig,
   PredictorPredictResponse,
@@ -39,6 +40,7 @@ import {
 
 export const InsightsExport: React.FC = () => {
   const queryClient = useQueryClient();
+  const { adminToken, requestAdminToken } = useAdminToken();
   const today = new Date().toISOString().split('T')[0];
 
   // What-if Risk Estimator state
@@ -106,7 +108,18 @@ export const InsightsExport: React.FC = () => {
 
   // Clear Mutation
   const clearMutation = useMutation({
-    mutationFn: clearHistory,
+    mutationFn: async () => {
+      try {
+        return await clearHistory(adminToken);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          const token = await requestAdminToken('Enter the admin token to clear run history.');
+          if (!token) throw err;
+          return await clearHistory(token);
+        }
+        throw err;
+      }
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['recent-runs'] });
       queryClient.invalidateQueries({ queryKey: ['runs-list'] });

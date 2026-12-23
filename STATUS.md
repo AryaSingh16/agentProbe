@@ -10,6 +10,7 @@
 
 ## Fixed
 - **1.1 Admin token enforcement (backend)**: Added `backend/app/auth.py` (`X-Admin-Token`, `hmac.compare_digest`), enforced on `DELETE /api/history`, `POST /api/matrix`, `POST /api/runs` (`llm-live`), and `POST /api/shrink/{run_id}` when the stored run is `llm-live` (fails closed with `503` in production if unset; `401` if set and missing/wrong; replay & deterministic runs stay public). Added empty `ADMIN_TOKEN=` to `.env.example`. Verified: 61/61 backend tests passed, 12/12 frontend tests passed.
+- **1.2 Admin token UI prompt (frontend)**: Added pure in-memory `AdminTokenContext` modal and `ApiError` with status handling; `401` prompts for `X-Admin-Token` and retries clear history, matrix jobs, live LLM runs, and shrinking live LLM runs. Verified zero `VITE_ADMIN_TOKEN` references in frontend source. Verified: 61/61 backend tests, 14/14 frontend tests, build passed.
 
 ## Skipped / Reverted / Remaining Advisories
 *(Updated as encountered)*

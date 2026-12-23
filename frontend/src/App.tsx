@@ -6,6 +6,7 @@ import { RunLab } from './pages/RunLab';
 import { TraceDiagnosis } from './pages/TraceDiagnosis';
 import { InsightsExport } from './pages/InsightsExport';
 import { fetchHealth } from './api';
+import { AdminTokenProvider } from './components/AdminTokenContext';
 import {
   Activity,
   AlertOctagon,
@@ -229,9 +230,11 @@ export const AppContent: React.FC = () => {
 export const App: React.FC = () => {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <AppContent />
-      </BrowserRouter>
+      <AdminTokenProvider>
+        <BrowserRouter>
+          <AppContent />
+        </BrowserRouter>
+      </AdminTokenProvider>
     </QueryClientProvider>
   );
 };
