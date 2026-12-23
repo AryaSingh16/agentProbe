@@ -9,7 +9,7 @@
 - **npm audit (full)**: `13 vulnerabilities (6 moderate, 4 high, 3 critical)`
 
 ## Fixed
-*(Updated after each commit)*
+- **1.1 Admin token enforcement (backend)**: Added `backend/app/auth.py` (`X-Admin-Token`, `hmac.compare_digest`), enforced on `DELETE /api/history`, `POST /api/matrix`, `POST /api/runs` (`llm-live`), and `POST /api/shrink/{run_id}` when the stored run is `llm-live` (fails closed with `503` in production if unset; `401` if set and missing/wrong; replay & deterministic runs stay public). Added empty `ADMIN_TOKEN=` to `.env.example`. Verified: 61/61 backend tests passed, 12/12 frontend tests passed.
 
 ## Skipped / Reverted / Remaining Advisories
 *(Updated as encountered)*

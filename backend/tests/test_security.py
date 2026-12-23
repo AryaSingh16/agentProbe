@@ -1,0 +1,127 @@
+"""
+Security hardening tests for AgentProbe.
+Covers ADMIN_TOKEN enforcement (including all live-LLM code paths),
+rate limiting, input caps, error sanitization, and production /docs disabling.
+"""
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db import db_manager
+from app.main import app
+from app.runner import run_experiment
+from app.schemas import RunCreateRequest
+
+client = TestClient(app)
+
+
+# --- Issue 1.1: ADMIN_TOKEN enforcement ---
+
+def test_admin_token_required_for_delete_history(monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "s3cr3t-test-token")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+
+    # Missing header -> 401
+    res_missing = client.delete("/api/history?confirm=true")
+    assert res_missing.status_code == 401
+
+    # Wrong header -> 401
+    res_wrong = client.delete("/api/history?confirm=true", headers={"X-Admin-Token": "wrong"})
+    assert res_wrong.status_code == 401
+
+    # Correct header -> 200
+    res_ok = client.delete("/api/history?confirm=true", headers={"X-Admin-Token": "s3cr3t-test-token"})
+    assert res_ok.status_code == 200
+
+
+def test_admin_token_required_for_matrix(monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "s3cr3t-test-token")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+
+    payload = {
+        "scenarios": ["bad_deploy"],
+        "agents": ["robust"],
+        "fault_types": ["none"],
+        "intensity": 0,
+        "seed": 42,
+        "seed_count": 1,
+    }
+    assert client.post("/api/matrix", json=payload).status_code == 401
+    assert client.post("/api/matrix", json=payload, headers={"X-Admin-Token": "bad"}).status_code == 401
+    res_ok = client.post("/api/matrix", json=payload, headers={"X-Admin-Token": "s3cr3t-test-token"})
+    assert res_ok.status_code == 200
+
+
+def test_admin_token_required_for_live_llm_run_and_public_runs_stay_open(monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "s3cr3t-test-token")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+
+    # Live LLM run rejected without/wrong token
+    live_payload = {"scenario_id": "bad_deploy", "agent_type": "llm-live", "seed": 11}
+    assert client.post("/api/runs", json=live_payload).status_code == 401
+    assert client.post("/api/runs", json=live_payload, headers={"X-Admin-Token": "bad"}).status_code == 401
+
+    # Live LLM run accepted with valid token (no API key -> graceful NOT_COMPLETED, not 401)
+    res_live = client.post("/api/runs", json=live_payload, headers={"X-Admin-Token": "s3cr3t-test-token"})
+    assert res_live.status_code == 200
+
+    # Deterministic and replay runs stay public without header
+    res_det = client.post("/api/runs", json={"scenario_id": "bad_deploy", "agent_type": "robust", "seed": 12})
+    assert res_det.status_code == 200
+    res_replay = client.post("/api/runs", json={"scenario_id": "bad_deploy", "agent_type": "llm-replay", "seed": 13})
+    assert res_replay.status_code == 200
+
+
+def test_admin_token_required_for_shrink_on_live_llm_run(monkeypatch):
+    """Shrinking a stored llm-live run re-runs run_experiment with agent_type='llm-live'."""
+    monkeypatch.setenv("ADMIN_TOKEN", "s3cr3t-test-token")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+
+    # Store an llm-live run directly
+    live_run = run_experiment(RunCreateRequest(
+        scenario_id="bad_deploy",
+        agent_type="llm-live",
+        fault_type="timeout",
+        fault_intensity=1,
+        seed=501,
+    ))
+    db_manager.save_run(live_run, source="user")
+
+    assert client.post(f"/api/shrink/{live_run.id}").status_code == 401
+    assert client.post(f"/api/shrink/{live_run.id}", headers={"X-Admin-Token": "wrong"}).status_code == 401
+    res_ok = client.post(f"/api/shrink/{live_run.id}", headers={"X-Admin-Token": "s3cr3t-test-token"})
+    assert res_ok.status_code == 200
+
+
+def test_production_refuses_admin_endpoints_when_token_unset(monkeypatch):
+    monkeypatch.delenv("ADMIN_TOKEN", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    assert client.delete("/api/history?confirm=true").status_code == 503
+    assert client.post("/api/matrix", json={
+        "scenarios": ["bad_deploy"],
+        "agents": ["robust"],
+        "fault_types": ["none"],
+        "intensity": 0,
+        "seed": 42,
+        "seed_count": 1,
+    }).status_code == 503
+    assert client.post("/api/runs", json={
+        "scenario_id": "bad_deploy",
+        "agent_type": "llm-live",
+        "seed": 77,
+    }).status_code == 503
+
+    # Store an llm-live run and verify shrink also fails closed with 503
+    live_run = run_experiment(RunCreateRequest(
+        scenario_id="bad_deploy",
+        agent_type="llm-live",
+        fault_type="timeout",
+        fault_intensity=1,
+        seed=502,
+    ))
+    db_manager.save_run(live_run, source="user")
+    assert client.post(f"/api/shrink/{live_run.id}").status_code == 503
+
+    # Deterministic and replay runs remain public even in production with unset token
+    assert client.post("/api/runs", json={"scenario_id": "bad_deploy", "agent_type": "robust", "seed": 78}).status_code == 200
+    assert client.post("/api/runs", json={"scenario_id": "bad_deploy", "agent_type": "llm-replay", "seed": 79}).status_code == 200

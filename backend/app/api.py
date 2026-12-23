@@ -10,11 +10,12 @@ import os
 import time
 import uuid
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
 from sqlmodel import select
 
+from app.auth import is_live_llm_agent, require_admin_token
 from app.db import MatrixJobRecord, db_manager
 from app.diagnosis import DiagnosisEngine
 from app.env import SCENARIOS
@@ -110,8 +111,15 @@ _recent_inserts: Dict[str, float] = {}
 
 
 @router.post("/runs", response_model=RunResponse)
-def create_run(req: RunCreateRequest):
+def create_run(
+    req: RunCreateRequest,
+    x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
+):
     """Execute a single deterministic experiment and persist results as a user run."""
+    # Live LLM calls require admin token
+    if is_live_llm_agent(req.agent_type):
+        require_admin_token(x_admin_token)
+
     # If agent is recorded LLM, verify that cassette exists
     if req.agent_type in ("llm", "llm-replay", "llm-recorded", "llm (recorded)"):
         from app.llm import has_cassette
@@ -354,7 +362,7 @@ def _execute_matrix_job(job_id: str, req: MatrixJobRequest):
             db_manager.save_matrix_job(job)
 
 
-@router.post("/matrix")
+@router.post("/matrix", dependencies=[Depends(require_admin_token)])
 def start_matrix_job(req: MatrixJobRequest, background_tasks: BackgroundTasks):
     """Start an evaluation matrix across policies, scenarios, and fault types."""
     # Check if a matrix job is currently pending or running
@@ -440,11 +448,18 @@ def get_matrix_job(job_id: str):
 
 
 @router.post("/shrink/{run_id}", response_model=MinimalFaultSet)
-def shrink_run(run_id: str, max_reruns: int = Query(default=20, ge=1, le=50)):
+def shrink_run(
+    run_id: str,
+    max_reruns: int = Query(default=20, ge=1, le=50),
+    x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
+):
     """Run ddmin fault reduction on a failed run to identify the minimal breaking set."""
     run = db_manager.get_run(run_id)
     if not run:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
+
+    if is_live_llm_agent(run.agent_type):
+        require_admin_token(x_admin_token)
 
     if run.grader_result.verdict == "PASSED":
         raise HTTPException(status_code=400, detail="Cannot shrink a PASSED run; shrinking requires a failed run.")
@@ -619,7 +634,7 @@ def export_finetune_jsonl(
     )
 
 
-@router.delete("/history")
+@router.delete("/history", dependencies=[Depends(require_admin_token)])
 def clear_history(confirm: bool = Query(default=False)):
     """Clear all stored experiment records. Requires confirm=true."""
     if not confirm:
