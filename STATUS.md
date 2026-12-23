@@ -21,6 +21,7 @@
 - **2.3 Bounded `_metrics_cache` and `_recent_inserts`**: Converted both to thread-safe `OrderedDict`s (`MAX_METRICS_CACHE_SIZE=64` LRU, `MAX_RECENT_INSERTS_SIZE=1024` with expired-entry pruning). Verified: 69/69 backend tests, 14/14 frontend tests, build passed.
 - **2.4 SQLite WAL and busy timeout**: Extracted `_create_engine()` in `backend/app/db.py` (used by both init and corrupt-DB recovery) with `timeout=5.0` and a SQLAlchemy `connect` listener setting `PRAGMA journal_mode=WAL` and `PRAGMA busy_timeout=5000`. Verified: 70/70 backend tests, 14/14 frontend tests, build passed.
 - **2.5 Error boundary + loading & error states**: Added `ErrorBoundary` wrapping app root and routes (`App.tsx`). Added loading/error states with Retry controls across `Overview`, `RunLab`, `TraceDiagnosis` (including fixed diagnosis error state and shrink/harden mutation errors), and `InsightsExport` (including risk estimator, report, and purge mutation errors). Verified: 70/70 backend tests, 19/19 frontend tests, build passed.
+- **3.1 GitHub Actions CI workflow**: Added `.github/workflows/ci.yml` with `backend` (pytest), `frontend` (`npm ci`, `npm test`, `npm run build`), and `docker` (`docker compose build`) jobs. YAML parsed OK; remote CI execution is **NOT VERIFIED** locally.
 
 ## Skipped / Reverted / Remaining Advisories
 - **Remaining dev-only npm advisories (8 total, breaking major bumps skipped per decision #2)**:
