@@ -17,11 +17,11 @@ class FaultType(str, Enum):
 
 class FaultSpec(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
-    fault_id: str = Field(description="Unique fault identifier (e.g. F01)")
-    tool: str = Field(description="Target tool to inject fault into")
+    fault_id: str = Field(max_length=64, description="Unique fault identifier (e.g. F01)")
+    tool: str = Field(max_length=64, description="Target tool to inject fault into")
     type: FaultType = Field(description="Type of fault")
-    call_index: int = Field(default=1, description="1-indexed call to this tool on which fault triggers")
-    count: int = Field(default=1, description="Number of sequential failures before success (transient)")
+    call_index: int = Field(default=1, ge=1, le=100, description="1-indexed call to this tool on which fault triggers")
+    count: int = Field(default=1, ge=1, le=20, description="Number of sequential failures before success (transient)")
 
 
 FaultSchedule = List[FaultSpec]
@@ -131,14 +131,14 @@ class ScenarioSpec(BaseModel):
 
 
 class RunCreateRequest(BaseModel):
-    scenario_id: str = "bad_deploy"
-    agent_type: str = "robust"
+    scenario_id: str = Field(default="bad_deploy", max_length=64)
+    agent_type: str = Field(default="robust", max_length=64)
     policy_config: Optional[PolicyConfig] = None
-    fault_type: Optional[str] = None
+    fault_type: Optional[str] = Field(default=None, max_length=64)
     fault_intensity: int = Field(default=0, ge=0, le=5)
-    seed: int = 42
-    cassette_id: Optional[str] = None
-    custom_fault_schedule: Optional[List[FaultSpec]] = None
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
+    cassette_id: Optional[str] = Field(default=None, max_length=128)
+    custom_fault_schedule: Optional[List[FaultSpec]] = Field(default=None, max_length=50)
 
 
 class RunResponse(BaseModel):
@@ -210,10 +210,10 @@ class PredictorTrainResponse(BaseModel):
 
 
 class PredictorPredictRequest(BaseModel):
-    scenario_id: str
+    scenario_id: str = Field(max_length=64)
     policy: PolicyConfig
-    fault_type: Optional[str] = None
-    fault_intensity: int = 1
+    fault_type: Optional[str] = Field(default=None, max_length=64)
+    fault_intensity: int = Field(default=1, ge=0, le=5)
 
 
 class PredictorPredictResponse(BaseModel):

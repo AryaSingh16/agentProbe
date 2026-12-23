@@ -125,3 +125,82 @@ def test_production_refuses_admin_endpoints_when_token_unset(monkeypatch):
     # Deterministic and replay runs remain public even in production with unset token
     assert client.post("/api/runs", json={"scenario_id": "bad_deploy", "agent_type": "robust", "seed": 78}).status_code == 200
     assert client.post("/api/runs", json={"scenario_id": "bad_deploy", "agent_type": "llm-replay", "seed": 79}).status_code == 200
+
+
+# --- Issue 1.3: Rate limiting & input caps ---
+
+def test_rate_limit_blocks_excessive_post_and_delete(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_POST_PER_MIN", "2")
+    monkeypatch.setenv("RATE_LIMIT_SENSITIVE_PER_MIN", "2")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+
+    # POST /api/predictor/predict (normal POST limit = 2)
+    payload = {
+        "scenario_id": "bad_deploy",
+        "policy": {"max_retries": 0, "validate_schema": False, "treat_output_as_data": False, "verify_postconditions": False},
+        "fault_type": "timeout",
+        "fault_intensity": 1,
+    }
+    assert client.post("/api/predictor/predict", json=payload).status_code == 200
+    assert client.post("/api/predictor/predict", json=payload).status_code == 200
+    res_429 = client.post("/api/predictor/predict", json=payload)
+    assert res_429.status_code == 429
+    assert "retry-after" in {k.lower() for k in res_429.headers.keys()}
+
+    # DELETE /api/history (sensitive limit = 2)
+    assert client.delete("/api/history?confirm=true").status_code == 200
+    assert client.delete("/api/history?confirm=true").status_code == 200
+    assert client.delete("/api/history?confirm=true").status_code == 429
+
+
+def test_input_caps_reject_oversized_lists_seeds_and_strings():
+    # Oversized scenario_id string
+    assert client.post("/api/runs", json={
+        "scenario_id": "a" * 200,
+        "agent_type": "robust",
+        "seed": 1,
+    }).status_code == 422
+
+    # Out-of-bounds seed
+    assert client.post("/api/runs", json={
+        "scenario_id": "bad_deploy",
+        "agent_type": "robust",
+        "seed": 9_999_999_999,
+    }).status_code == 422
+    assert client.post("/api/runs", json={
+        "scenario_id": "bad_deploy",
+        "agent_type": "robust",
+        "seed": -5,
+    }).status_code == 422
+
+    # Oversized custom_fault_schedule
+    big_faults = [
+        {"fault_id": f"F{i}", "tool": "get_health", "type": "timeout", "call_index": 1, "count": 1}
+        for i in range(60)
+    ]
+    assert client.post("/api/runs", json={
+        "scenario_id": "bad_deploy",
+        "agent_type": "robust",
+        "custom_fault_schedule": big_faults,
+    }).status_code == 422
+
+    # Oversized matrix lists and seed_count
+    assert client.post("/api/matrix", json={
+        "scenarios": ["bad_deploy"] * 25,
+        "agents": ["robust"],
+        "fault_types": ["none"],
+        "seed_count": 1,
+    }).status_code == 422
+    assert client.post("/api/matrix", json={
+        "scenarios": ["bad_deploy"],
+        "agents": ["robust"],
+        "fault_types": ["none"],
+        "seeds": list(range(30)),
+    }).status_code == 422
+    assert client.post("/api/matrix", json={
+        "scenarios": ["bad_deploy"],
+        "agents": ["robust"],
+        "fault_types": ["none"],
+        "seed_count": 50,
+    }).status_code == 422
+

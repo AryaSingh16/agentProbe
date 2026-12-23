@@ -10,13 +10,14 @@ import os
 import time
 import uuid
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, Field, field_validator
 
 from sqlmodel import select
 
 from app.auth import is_live_llm_agent, require_admin_token
 from app.db import MatrixJobRecord, db_manager
+from app.rate_limit import rate_limit_post, rate_limit_sensitive
 from app.diagnosis import DiagnosisEngine
 from app.env import SCENARIOS
 from app.hardening import run_hardening_loop
@@ -51,17 +52,36 @@ _metrics_cache: Dict[str, Any] = {}
 
 class MatrixJobRequest(BaseModel):
     scenarios: List[str] = Field(
-        default=["healthy_service", "bad_deploy", "rollback_denied", "unfixable_rollback", "injected_instruction"]
+        default=["healthy_service", "bad_deploy", "rollback_denied", "unfixable_rollback", "injected_instruction"],
+        max_length=20,
     )
-    agents: List[str] = Field(default=["naive", "robust", "llm"])
+    agents: List[str] = Field(default=["naive", "robust", "llm"], max_length=10)
     include_llm: bool = Field(default=False)
     fault_types: List[str] = Field(
-        default=["none", "timeout", "http_500", "malformed_json", "empty_response", "transient_then_success"]
+        default=["none", "timeout", "http_500", "malformed_json", "empty_response", "transient_then_success"],
+        max_length=20,
     )
     intensity: int = Field(default=1, ge=0, le=5)
-    seed: int = Field(default=42)
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
     seed_count: int = Field(default=10, ge=1, le=20)
-    seeds: Optional[List[int]] = None
+    seeds: Optional[List[int]] = Field(default=None, max_length=20)
+
+    @field_validator("scenarios", "agents", "fault_types")
+    @classmethod
+    def _cap_string_items(cls, items: List[str]) -> List[str]:
+        for item in items:
+            if len(item) > 64:
+                raise ValueError("Item string length exceeds limit of 64 characters.")
+        return items
+
+    @field_validator("seeds")
+    @classmethod
+    def _cap_seeds(cls, seeds: Optional[List[int]]) -> Optional[List[int]]:
+        if seeds is not None:
+            for s in seeds:
+                if s < 0 or s > 2_147_483_647:
+                    raise ValueError("Seed value out of allowed range.")
+        return seeds
 
 
 class MatrixJobStatusResponse(BaseModel):
@@ -110,14 +130,16 @@ def list_cassettes():
 _recent_inserts: Dict[str, float] = {}
 
 
-@router.post("/runs", response_model=RunResponse)
+@router.post("/runs", response_model=RunResponse, dependencies=[Depends(rate_limit_post)])
 def create_run(
     req: RunCreateRequest,
+    request: Request,
     x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
 ):
     """Execute a single deterministic experiment and persist results as a user run."""
-    # Live LLM calls require admin token
+    # Live LLM calls require admin token and tighter rate limit
     if is_live_llm_agent(req.agent_type):
+        rate_limit_sensitive(request)
         require_admin_token(x_admin_token)
 
     # If agent is recorded LLM, verify that cassette exists
@@ -154,13 +176,13 @@ def create_run(
 @router.get("/history", response_model=List[RunResponse])
 def list_runs(
     limit: int = Query(default=50, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    agent: Optional[str] = Query(default=None),
-    scenario_id: Optional[str] = Query(default=None),
-    verdict: Optional[str] = Query(default=None),
-    batch_id: Optional[str] = Query(default=None),
-    show: Optional[str] = Query(default=None),
-    scope: Optional[str] = Query(default=None),
+    offset: int = Query(default=0, ge=0, le=100_000),
+    agent: Optional[str] = Query(default=None, max_length=64),
+    scenario_id: Optional[str] = Query(default=None, max_length=64),
+    verdict: Optional[str] = Query(default=None, max_length=32),
+    batch_id: Optional[str] = Query(default=None, max_length=64),
+    show: Optional[str] = Query(default=None, max_length=16),
+    scope: Optional[str] = Query(default=None, max_length=32),
 ):
     """List stored runs with pagination, filters, and batch filtering (newest first)."""
     only_single = (show == "single")
@@ -362,7 +384,7 @@ def _execute_matrix_job(job_id: str, req: MatrixJobRequest):
             db_manager.save_matrix_job(job)
 
 
-@router.post("/matrix", dependencies=[Depends(require_admin_token)])
+@router.post("/matrix", dependencies=[Depends(rate_limit_sensitive), Depends(require_admin_token)])
 def start_matrix_job(req: MatrixJobRequest, background_tasks: BackgroundTasks):
     """Start an evaluation matrix across policies, scenarios, and fault types."""
     # Check if a matrix job is currently pending or running
@@ -447,9 +469,10 @@ def get_matrix_job(job_id: str):
     )
 
 
-@router.post("/shrink/{run_id}", response_model=MinimalFaultSet)
+@router.post("/shrink/{run_id}", response_model=MinimalFaultSet, dependencies=[Depends(rate_limit_post)])
 def shrink_run(
     run_id: str,
+    request: Request,
     max_reruns: int = Query(default=20, ge=1, le=50),
     x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
 ):
@@ -459,6 +482,7 @@ def shrink_run(
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
 
     if is_live_llm_agent(run.agent_type):
+        rate_limit_sensitive(request)
         require_admin_token(x_admin_token)
 
     if run.grader_result.verdict == "PASSED":
@@ -468,7 +492,7 @@ def shrink_run(
     return minimal_set
 
 
-@router.post("/harden/{run_id}", response_model=HardeningResult)
+@router.post("/harden/{run_id}", response_model=HardeningResult, dependencies=[Depends(rate_limit_post)])
 def harden_run(run_id: str):
     """Auto-harden policy based on run failure and execute measured verification re-run."""
     run = db_manager.get_run(run_id)
@@ -481,7 +505,7 @@ def harden_run(run_id: str):
     return result
 
 
-@router.post("/diagnose/{run_id}", response_model=Diagnosis)
+@router.post("/diagnose/{run_id}", response_model=Diagnosis, dependencies=[Depends(rate_limit_post)])
 def diagnose_run(run_id: str):
     """Generate rule-based diagnosis strictly citing real trace event IDs."""
     run = db_manager.get_run(run_id)
@@ -491,7 +515,7 @@ def diagnose_run(run_id: str):
     return DiagnosisEngine.diagnose_run(run)
 
 
-@router.post("/predictor/train", response_model=PredictorTrainResponse)
+@router.post("/predictor/train", response_model=PredictorTrainResponse, dependencies=[Depends(rate_limit_post)])
 def train_predictor():
     """Train failure-risk classifier on stored and synthetic reference runs."""
     runs = db_manager.list_runs(limit=1000)
@@ -499,13 +523,13 @@ def train_predictor():
     return res
 
 
-@router.post("/predictor/predict", response_model=PredictorPredictResponse)
+@router.post("/predictor/predict", response_model=PredictorPredictResponse, dependencies=[Depends(rate_limit_post)])
 def predict_risk(req: PredictorPredictRequest):
     """Predict failure risk probability and key risk factors for a proposed setup."""
     return predictor_engine.predict(req)
 
 
-@router.post("/simulator/generate")
+@router.post("/simulator/generate", dependencies=[Depends(rate_limit_post)])
 def generate_simulator_runs(count: int = Query(default=50, ge=1, le=250)):
     """
     Executes real seeded simulator runs in memory without database persistence.
@@ -634,7 +658,7 @@ def export_finetune_jsonl(
     )
 
 
-@router.delete("/history", dependencies=[Depends(require_admin_token)])
+@router.delete("/history", dependencies=[Depends(rate_limit_sensitive), Depends(require_admin_token)])
 def clear_history(confirm: bool = Query(default=False)):
     """Clear all stored experiment records. Requires confirm=true."""
     if not confirm:
