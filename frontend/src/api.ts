@@ -33,7 +33,11 @@ function buildAdminHeaders(base: Record<string, string>, adminToken?: string): R
 
 async function readErrorMessage(res: Response, fallback: string): Promise<string> {
   const err = await res.json().catch(() => null);
-  return err?.detail || fallback;
+  if (err?.detail) return err.detail;
+  if (res.status === 504) {
+    return 'The request timed out waiting for the server. Live model runs may still finish in the background.';
+  }
+  return fallback;
 }
 
 export async function fetchHealth() {
