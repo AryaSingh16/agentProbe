@@ -63,6 +63,13 @@ class DiagnosisEngine:
             last_fe_num = int(fe_ids[-1][1:]) if fe_ids[-1][1:].isdigit() else 0
             for te in trace:
                 if te.type in ("tool_result", "result") and te.tool == tool_name and not te.error:
+                    if (te.details or {}).get("is_fault"):
+                        continue
+                    out = te.output
+                    if isinstance(out, dict) and (out.get("status_code", 200) >= 400 or "error" in out):
+                        continue
+                    if isinstance(out, str) and ("error" in out.lower() or "malformed" in out.lower()):
+                        continue
                     cur_num = int(te.event_id[1:]) if te.event_id[1:].isdigit() else 0
                     if cur_num > last_fe_num:
                         recovery_evt = te
