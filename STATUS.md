@@ -24,6 +24,15 @@
 - **3.1 GitHub Actions CI workflow**: Added `.github/workflows/ci.yml` with `backend` (pytest), `frontend` (`npm ci`, `npm test`, `npm run build`), and `docker` (`docker compose build`) jobs. YAML parsed OK; remote CI execution is **NOT VERIFIED** locally.
 - **3.2 `npm ci` in Dockerfile, README clone URL & env vars**: Updated `frontend/Dockerfile` to `COPY package.json package-lock.json ./` + `RUN npm ci`. Fixed clone URL to `https://github.com/AryaSingh16/agentProbe.git`, documented all env vars (`ENVIRONMENT`, `PORT_WEB`, `PORT_API`, `DATABASE_URL`, `CORS_ORIGINS`, `ADMIN_TOKEN`, `RATE_LIMIT_POST_PER_MIN`, `RATE_LIMIT_SENSITIVE_PER_MIN`, `LLM_*`), internal port `8000`, and disabled prod `/docs`. Verified: `test_claims_audit.py` + `test_secret_scanner.py` passed (5/5).
 - **3.3 Lazy-loaded pages (bundle split)**: Used `React.lazy` + `Suspense` in `App.tsx` for all 4 pages. Entry JS chunk dropped from `694.62 kB` (gzip `192.35 kB`, peak `720.94 kB`) to **`242.30 kB` (gzip `77.10 kB`)** with zero Vite >500 kB warnings (`BarChart`: `366.39 kB`, `Overview`: `31.10 kB`, `InsightsExport`: `27.45 kB`, `TraceDiagnosis`: `24.65 kB`, `RunLab`: `22.06 kB`). Verified: 19/19 frontend tests, build passed.
+- **Final Verification**:
+  - Backend tests: `70 passed, 15 warnings in 17.76s` (`cd backend && PYTHONPATH=. ../.venv/Scripts/python.exe -m pytest -q`)
+  - Frontend tests: `6 passed test files, 19 passed tests` (`npm.cmd --prefix frontend test`)
+  - Frontend build: `dist/assets/index-vV_QOKpB.js  242.30 kB │ gzip: 77.10 kB`
+  - `npm audit --omit=dev`: `found 0 vulnerabilities`
+  - `npm audit` (full): `8 vulnerabilities (3 moderate, 2 high, 3 critical)` (all dev-only breaking major bumps, listed below)
+  - `docker compose build` + `docker compose up -d --wait`: **Both `agentprobe-api` (`8000/tcp`, internal only) and `agentprobe-web` (`0.0.0.0:3000->80/tcp`) healthy.**
+  - `scripts/verify_docker.py`: **All checks passed** (security headers present, health/run/shrink/harden verified through nginx proxy), then brought down cleanly with `docker compose down`.
+  - GitHub Actions CI run: **NOT VERIFIED** locally (workflow YAML validated with PyYAML; remote run triggers on push/PR).
 
 ## Skipped / Reverted / Remaining Advisories
 - **Remaining dev-only npm advisories (8 total, breaking major bumps skipped per decision #2)**:
@@ -31,6 +40,14 @@
   - `vite` / `vite-node` / `esbuild` (moderate — requires `vite@8.4.5` breaking upgrade)
   - `jsdom` / `parse5` (high — requires `jsdom@29.1.1` breaking upgrade)
   - Production bundle (`npm audit --omit=dev`) has **0 vulnerabilities**.
+- **GitHub Actions CI**: **NOT VERIFIED** remotely until pushed to GitHub.
+- **Optional `frontend/.dockerignore`**: Not added (out of scope); Docker build still succeeds cleanly.
 
 ## Manual Verification Required
-*(Finalized at end)*
+1. **Set `ADMIN_TOKEN` in `.env`** before deploying; confirm `Clear All Run History`, `Run Full Matrix`, live LLM runs, and shrinking live LLM runs prompt for the token, reject wrong tokens (`401`), and succeed with the right token. Confirm `503` when `ADMIN_TOKEN` is unset in `ENVIRONMENT=production`.
+2. **Browser CSP check**: Open `http://localhost:3000`, visit all 4 tabs (including Recharts bar charts and matrix progress bar), and confirm zero CSP violations in DevTools Console.
+3. **Host port isolation**: Confirm `http://localhost:8000/docs` and `http://localhost:8000/api/health` are unreachable from the host when running under Compose, and `/docs` returns `404` inside `api` with `ENVIRONMENT=production`.
+4. **GitHub Actions CI**: Push branch `harden` and verify all 3 jobs (`backend`, `frontend`, `docker`) go green on GitHub before merging.
+5. **TLS / HTTPS & public reverse proxy**: Terminate TLS in front of nginx (e.g. Caddy/Traefik/cloud LB) before exposing publicly.
+6. **Live LLM testing** (if used): Set `LLM_API_KEY` only in `.env` (never in frontend env vars) and verify rate limits/costs.
+7. **Untracked local files**: `main.tex`, `readmelocal.md`, `references.bib` were left untouched.
