@@ -1,5 +1,5 @@
-import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
-import { Lock, X } from 'lucide-react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { Lock } from 'lucide-react';
 
 interface AdminTokenContextValue {
   adminToken: string;
@@ -33,13 +33,22 @@ export const AdminTokenProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   }, []);
 
-  const handleClose = (result: string | null) => {
+  const handleClose = useCallback((result: string | null) => {
     setModalOpen(false);
     setInputValue('');
     const resolver = resolverRef.current;
     resolverRef.current = null;
     if (resolver) resolver(result);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, handleClose]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,24 +62,20 @@ export const AdminTokenProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     <AdminTokenContext.Provider value={{ adminToken, setAdminToken, requestAdminToken }}>
       {children}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => handleClose(null)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <form
+            onClick={(e) => e.stopPropagation()}
             onSubmit={handleSubmit}
             className="bg-slate-900 border border-slate-700 rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-indigo-400" />
-                <h3 className="font-bold text-white text-base">Admin Token Required</h3>
-              </div>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => handleClose(null)}
-                className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            <div className="flex items-center gap-2 pb-2 border-b border-slate-800">
+              <Lock className="w-4 h-4 text-indigo-400" />
+              <h3 className="font-bold text-white text-base">Admin Token Required</h3>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">{reason}</p>
             <div className="space-y-1">

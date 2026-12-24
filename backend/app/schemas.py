@@ -277,6 +277,6 @@ class AggregateMetrics(BaseModel):
 
     is_low_sample: bool = False
     metrics_note: str = (
-        "Naive and Robust are author-written reference policies; this performance gap validates that "
+        "Basic and Resilient are author-written reference policies; this performance gap validates that "
         "the test harness reliably separates weak from hardened policies, and is not a discovery about AI agents in general."
     )

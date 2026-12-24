@@ -37,6 +37,15 @@
   - `App.tsx`: Added catch-all `*` 404 route with **Back to Overview** link.
   - *(Live LLM items remain untouched in `LIVE_LLM_NOTES.md`.)*
   - Verified: 30/30 frontend tests, build passed.
+- **P2 Fixes (modals, mobile header, labels, singularization)**:
+  - `App.tsx`: Mobile-wrapping header (`min-h-16 py-2 flex-wrap`, nav wraps cleanly below brand on narrow screens); About modal `role="dialog" aria-modal="true"`, `Escape` & backdrop dismiss, single `X` close button (removed duplicate bottom `Close`).
+  - `TraceDiagnosis.tsx`: Event Detail modal `role="dialog" aria-modal="true"`, `Escape` & backdrop dismiss, single `X` close button (removed duplicate bottom `Close`).
+  - `AdminTokenContext.tsx`: `role="dialog" aria-modal="true"`, `Escape` & backdrop dismiss, removed duplicate `X` button (keeps `Cancel` + `Submit token`).
+  - `InsightsExport.tsx`: Confirm History Purge modal `role="dialog" aria-modal="true"`, `Escape` & backdrop dismiss.
+  - `backend/app/schemas.py`: Updated `metrics_note` `"Naive and Robust"` -> `"Basic and Resilient"`.
+  - `backend/app/report.py`: Singularized `"Runs analyzed"` (`"1 run"` vs `"N runs"`).
+  - *(Live LLM items remain untouched in `LIVE_LLM_NOTES.md`.)*
+  - Verified: 73/73 backend tests, 31/31 frontend tests, build passed (`index-CEbdcgDy.js` `243.17 kB`).
 - **Final Verification**:
   - Backend tests: `70 passed, 15 warnings in 17.76s` (`cd backend && PYTHONPATH=. ../.venv/Scripts/python.exe -m pytest -q`)
   - Frontend tests: `6 passed test files, 19 passed tests` (`npm.cmd --prefix frontend test`)

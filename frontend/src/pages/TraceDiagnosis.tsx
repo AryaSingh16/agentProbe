@@ -69,6 +69,15 @@ export const TraceDiagnosis: React.FC = () => {
   const [toolFilter, setToolFilter] = useState<string>('all');
   const [selectedEvent, setSelectedEvent] = useState<TraceEvent | null>(null);
 
+  useEffect(() => {
+    if (!selectedEvent) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedEvent(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedEvent]);
+
   // Shrinker & Hardening state
   const [shrinkResult, setShrinkResult] = useState<MinimalFaultSet | null>(null);
   const [hardeningResult, setHardeningResult] = useState<HardeningResult | null>(null);
@@ -861,8 +870,17 @@ export const TraceDiagnosis: React.FC = () => {
 
       {/* Event Detail Drawer / Modal */}
       {selectedEvent && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Event ${selectedEvent.event_id} details`}
+          onClick={() => setSelectedEvent(null)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
+          >
             <div className="p-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="font-bold text-indigo-400 text-sm">{selectedEvent.event_id}</span>
@@ -874,6 +892,8 @@ export const TraceDiagnosis: React.FC = () => {
                 )}
               </div>
               <button
+                type="button"
+                aria-label="Close"
                 onClick={() => setSelectedEvent(null)}
                 className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800"
               >
@@ -954,15 +974,6 @@ export const TraceDiagnosis: React.FC = () => {
                   )}
                 </div>
               </details>
-            </div>
-
-            <div className="p-3 border-t border-slate-800 bg-slate-950 flex justify-end">
-              <button
-                onClick={() => setSelectedEvent(null)}
-                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded text-xs"
-              >
-                Close
-              </button>
             </div>
           </div>
         </div>

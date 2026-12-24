@@ -105,3 +105,29 @@ def test_structured_report_agent_comparison_sums_to_total_completed_runs():
     comp_total = sum(row["runs"] for row in report["agent_comparison"])
     assert comp_total == report["total_runs"], f"Expected agent_comparison sum ({comp_total}) == total_runs ({report['total_runs']})"
 
+
+def test_structured_report_singularizes_one_run():
+    single = RunResponse(
+        id="r_one",
+        scenario_id="bad_deploy",
+        agent_type="robust",
+        policy_config=_base_policy(),
+        seed=1,
+        fault_schedule=[],
+        trace=[],
+        grader_result=GraderResult(
+            verdict="PASSED",
+            goal_achieved=True,
+            evidence_found=[],
+            evidence_required=[],
+            failure_class="NONE",
+            failure_reasons=[],
+        ),
+        metrics=RunMetrics(),
+        created_at="2026-01-01T00:00:00Z",
+    )
+    report = generate_structured_report([single], scope_name="Latest run")
+    tile = next(t for t in report["tiles"] if t["label"] == "Runs analyzed")
+    assert tile["value"] == "1 run"
+
+

@@ -57,6 +57,15 @@ export const InsightsExport: React.FC = () => {
   const [confirmClearOpen, setConfirmClearOpen] = useState<boolean>(false);
   const [clearInput, setClearInput] = useState<string>('');
 
+  useEffect(() => {
+    if (!confirmClearOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmClearOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmClearOpen]);
+
   // What-if Risk Estimator Query keyed by all input parameters (prevents stale state):
   const riskEstimateQuery = useQuery({
     queryKey: [
@@ -791,8 +800,17 @@ export const InsightsExport: React.FC = () => {
 
       {/* Confirmation Modal for Clearing History */}
       {confirmClearOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm History Purge"
+          onClick={() => setConfirmClearOpen(false)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-700 rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4"
+          >
             <div className="flex items-center gap-2 text-rose-400">
               <AlertTriangle className="w-5 h-5" />
               <h3 className="font-bold text-white text-base">Confirm History Purge</h3>

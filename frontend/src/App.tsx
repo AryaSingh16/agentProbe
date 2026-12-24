@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, NavLink, Link } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { fetchHealth } from './api';
@@ -83,11 +83,20 @@ const HeaderStatusPill: React.FC = () => {
 export const AppContent: React.FC = () => {
   const [aboutOpen, setAboutOpen] = useState(false);
 
+  useEffect(() => {
+    if (!aboutOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAboutOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [aboutOpen]);
+
   return (
     <div className="min-h-screen bg-[#0b0f17] text-slate-100 flex flex-col font-sans">
       {/* Top Enterprise Navigation */}
       <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 min-h-16 py-2 flex flex-wrap items-center justify-between gap-2">
           {/* Brand Logo */}
           <div className="flex items-center gap-3">
             <Link to="/" className="flex items-center gap-2.5">
@@ -106,7 +115,7 @@ export const AppContent: React.FC = () => {
           </div>
 
           {/* Navigation Tabs */}
-          <nav className="flex items-center gap-1 sm:gap-2">
+          <nav className="flex flex-wrap items-center gap-1 sm:gap-2 order-3 w-full md:order-2 md:w-auto">
             <NavLink
               to="/"
               className={({ isActive }) =>
@@ -165,7 +174,7 @@ export const AppContent: React.FC = () => {
           </nav>
 
           {/* Right Controls: Status Indicator & About */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 order-2 md:order-3">
             <button
               onClick={() => setAboutOpen(true)}
               title="About AgentProbe"
@@ -219,14 +228,25 @@ export const AppContent: React.FC = () => {
 
       {/* About Modal */}
       {aboutOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="About AgentProbe"
+          onClick={() => setAboutOpen(false)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-700 rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4"
+          >
             <div className="flex items-center justify-between pb-2 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <AlertOctagon className="w-5 h-5 text-indigo-400" />
                 <h3 className="font-bold text-white text-base">About AgentProbe</h3>
               </div>
               <button
+                type="button"
+                aria-label="Close"
                 onClick={() => setAboutOpen(false)}
                 className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800"
               >
@@ -238,14 +258,6 @@ export const AppContent: React.FC = () => {
             </p>
             <div className="p-3 bg-indigo-950/40 border border-indigo-800/60 rounded-lg text-xs text-indigo-200">
               All results come from a simulated environment and say nothing about production safety.
-            </div>
-            <div className="flex justify-end pt-2">
-              <button
-                onClick={() => setAboutOpen(false)}
-                className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-semibold"
-              >
-                Close
-              </button>
             </div>
           </div>
         </div>

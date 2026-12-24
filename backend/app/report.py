@@ -365,7 +365,7 @@ def generate_structured_report(runs: List[RunResponse], scope_name: str = "Curre
         },
         {
             "label": "Runs analyzed",
-            "value": f"{total} runs",
+            "value": f"{total} {'run' if total == 1 else 'runs'}",
             "raw": f"{total} of {total}",
             "rate": None,
         },
