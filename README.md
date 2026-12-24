@@ -58,8 +58,8 @@ AgentProbe demonstrates the core methodologies needed to evaluate and harden too
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/<your-username>/agentprobe.git
-cd agentprobe
+git clone https://github.com/AryaSingh16/agentProbe.git
+cd agentProbe
 ```
 
 ### 2. Configure Environment
@@ -75,8 +75,8 @@ docker compose up --build
 
 ### 4. Access the Application
 - **Web UI**: [http://localhost:3000](http://localhost:3000)
-- **Backend API & Swagger Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **API Health Check**: [http://localhost:8000/api/health](http://localhost:8000/api/health)
+- **API Health Check (via proxy)**: [http://localhost:3000/api/health](http://localhost:3000/api/health)
+- **Backend Port & Docs**: Port `8000` is internal to the Compose network only (not published to the host). Interactive `/docs`, `/redoc`, and `/openapi.json` are disabled when `ENVIRONMENT=production`.
 
 ---
 
@@ -150,6 +150,47 @@ flowchart TD
 - **Container hardening:** health checks on both services and a non-root user in the backend image.
 
 ### Design Decisions
+- **Why deterministic grading**: LLM-as-a-judge introduces non-determinism, grading drift, and recurring API costs. Rule-based graders check exact state transitions, evidence lists, and authorization invariants with zero ambiguity.
+- **Why delta-debugging (ddmin)**: When complex multi-fault scenarios fail, identifying the minimal failing condition manually is tedious. `ddmin` systematically isolates the minimal fault subset in $O(n \log n)$ simulator re-runs.
+- **Why a simulator**: Testing infrastructure agents on real cloud resources is slow, expensive, and dangerous. An in-memory mock environment allows exhaustive combinatorial matrix testing with zero cloud costs and zero risk of accidental downtime.
+
+### Reproducibility
+- **Environment Variables**:
+  | Variable | Purpose | Default | Required? |
+  |---|---|---|---|
+  | `ENVIRONMENT` | Application mode (`development` or `production`) | `production` (Docker) / `development` (local) | No |
+  | `PORT_WEB` | Host port mapped to the nginx web container | `3000` | No |
+  | `PORT_API` | Internal backend port reference (not published in Compose) | `8000` | No |
+  | `DATABASE_URL` | SQLite connection URL | `sqlite:///./data/agentprobe.db` | No |
+  | `CORS_ORIGINS` | Allowed origins for API requests | `http://localhost:3000,http://127.0.0.1:3000` | No |
+  | `ADMIN_TOKEN` | Shared secret sent as `X-Admin-Token` for `DELETE /api/history`, `POST /api/matrix`, and live LLM endpoints (including shrinking live runs) | *(empty)* | Yes in `production` (returns `503` if unset) |
+  | `RATE_LIMIT_POST_PER_MIN` | Per-IP rate limit per minute for standard POST routes | `60` | No |
+  | `RATE_LIMIT_SENSITIVE_PER_MIN` | Per-IP rate limit per minute for matrix, delete, and live LLM routes | `15` | No |
+  | `LLM_BASE_URL` | OpenAI-compatible API base URL | `https://generativelanguage.googleapis.com/v1beta/openai/` | No |
+  | `LLM_API_KEY` | API key for live model execution | *(empty)* | Optional (only for live mode) |
+  | `LLM_MODEL` | Target language model identifier | `models/gemini-3.5-flash` | No |
+  | `LLM_MODE` | Model execution mode (`replay` or `live`) | `replay` | No |
+
+- **How to Reset Data**:
+  - Through the UI: Click **Clear history** in the top navigation bar (requires confirmation).
+  - Through the API (include `X-Admin-Token` when `ADMIN_TOKEN` is set):
+    ```bash
+    curl -X DELETE -H "X-Admin-Token: $ADMIN_TOKEN" "http://localhost:3000/api/history?confirm=true"
+    ```
+  - Through Docker:
+    ```bash
+    docker compose down -v
+    ```
+
+### Troubleshooting
+1. **Port in use (`8000` or `3000`)**: If default ports conflict with existing services, override them:
+   ```bash
+   PORT_API=8001 PORT_WEB=3001 docker compose up --build
+   ```
+2. **Docker daemon not running**: Ensure Docker Desktop or the dockerd service is running prior to starting containers.
+3. **Live mode rate limits (HTTP 429)**: Free-tier endpoints enforce strict requests-per-minute limits. AgentProbe automatically backs off; switch to Recorded mode if quota is exhausted.
+4. **Missing API key**: If `LLM_API_KEY` is not set, Live mode is disabled in the UI; use Recorded mode or Basic/Resilient policies, or add a key to `.env`.
+5. **Empty history after clearing**: Clearing history deletes all run records and prevents auto-reseeding. Run single runs in **Run Lab** or trigger **Run Matrix** to generate fresh runs.
 
 - **Why deterministic grading:** model-based judges can drift between runs and add cost. Rule-based checks on state transitions, evidence and authorization give repeatable scores you can compare across experiments, and an LLM judge can be layered on for subjective criteria.
 - **Why delta debugging (ddmin):** when several faults occur together, finding which one actually causes the failure by hand is slow. ddmin narrows a fault schedule to a minimal failing subset through counterfactual re-runs, and each re-run is recorded as evidence.

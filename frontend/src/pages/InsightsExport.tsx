@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { clearHistory, fetchReport, fetchRuns, predictRisk } from '../api';
+import { ApiError, clearHistory, fetchReport, fetchRuns, predictRisk } from '../api';
+import { useAdminToken } from '../components/AdminTokenContext';
 import {
   PolicyConfig,
   PredictorPredictResponse,
@@ -39,6 +40,7 @@ import {
 
 export const InsightsExport: React.FC = () => {
   const queryClient = useQueryClient();
+  const { adminToken, requestAdminToken } = useAdminToken();
   const today = new Date().toISOString().split('T')[0];
 
   // What-if Risk Estimator state
@@ -54,6 +56,15 @@ export const InsightsExport: React.FC = () => {
 
   const [confirmClearOpen, setConfirmClearOpen] = useState<boolean>(false);
   const [clearInput, setClearInput] = useState<string>('');
+
+  useEffect(() => {
+    if (!confirmClearOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmClearOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmClearOpen]);
 
   // What-if Risk Estimator Query keyed by all input parameters (prevents stale state):
   const riskEstimateQuery = useQuery({
@@ -74,6 +85,7 @@ export const InsightsExport: React.FC = () => {
         fault_type: faultType === 'none' ? null : faultType,
         fault_intensity: faultType === 'none' ? 0 : faultIntensity,
       }),
+    placeholderData: keepPreviousData,
   });
 
   const prediction = riskEstimateQuery.data ?? null;
@@ -97,7 +109,12 @@ export const InsightsExport: React.FC = () => {
   const effectiveScope = reportScope === 'current' ? 'all' : (reportScope === 'latest' ? 'latest' : undefined);
   const effectiveRunId = reportScope === 'selected' ? selectedRunId : undefined;
 
-  const { data: reportData, isLoading: isReportLoading } = useQuery({
+  const {
+    data: reportData,
+    isLoading: isReportLoading,
+    isError: isReportError,
+    refetch: refetchReport,
+  } = useQuery({
     queryKey: ['report-data', effectiveScope, effectiveRunId],
     queryFn: () => fetchReport(effectiveScope, effectiveRunId),
     staleTime: 0,
@@ -106,11 +123,27 @@ export const InsightsExport: React.FC = () => {
 
   // Clear Mutation
   const clearMutation = useMutation({
-    mutationFn: clearHistory,
+    mutationFn: async () => {
+      try {
+        return await clearHistory(adminToken);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          const token = await requestAdminToken('Enter the admin token to clear run history.');
+          if (!token) throw err;
+          return await clearHistory(token);
+        }
+        throw err;
+      }
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['recent-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['recent-runs-initial'] });
+      queryClient.invalidateQueries({ queryKey: ['matrix-batches'] });
       queryClient.invalidateQueries({ queryKey: ['runs-list'] });
       queryClient.invalidateQueries({ queryKey: ['runs-list-for-report'] });
+      queryClient.invalidateQueries({ queryKey: ['runs'] });
+      queryClient.invalidateQueries({ queryKey: ['run'] });
+      queryClient.invalidateQueries({ queryKey: ['history'] });
       queryClient.invalidateQueries({ queryKey: ['metrics'] });
       queryClient.invalidateQueries({ queryKey: ['report-data'] });
       setConfirmClearOpen(false);
@@ -278,13 +311,35 @@ export const InsightsExport: React.FC = () => {
               className="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg font-semibold flex items-center justify-center gap-2 transition"
             >
               <TrendingUp className="w-4 h-4" />
-              {riskEstimateQuery.isFetching ? 'Calculating risk...' : 'Estimate failure risk'}
+              {riskEstimateQuery.isFetching ? 'Updating estimate...' : 'Refresh estimate'}
             </button>
+            <p className="text-[10px] text-slate-500 text-center">
+              Updates automatically when you change parameters above.
+            </p>
           </div>
 
           {/* Prediction Output */}
+          {riskEstimateQuery.isError && (
+            <div className="p-3 rounded-lg bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center justify-between gap-2">
+              <span>Unable to calculate risk estimate.</span>
+              <button
+                type="button"
+                onClick={() => riskEstimateQuery.refetch()}
+                className="px-2.5 py-1 bg-rose-900/70 hover:bg-rose-800 rounded text-white font-semibold shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {riskEstimateQuery.isLoading && !riskEstimateQuery.isError && (
+            <div className="p-4 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-400 text-center">
+              Calculating risk estimate...
+            </div>
+          )}
+
           {prediction && (
-            <div className="p-4 bg-slate-950 rounded-lg border border-slate-800 space-y-4">
+            <div className={`p-4 bg-slate-950 rounded-lg border border-slate-800 space-y-4 transition-opacity ${riskEstimateQuery.isFetching ? 'opacity-70' : 'opacity-100'}`}>
               {/* Side-by-side: Model Estimate vs Simulated Check */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 bg-slate-900 rounded-lg border border-slate-800">
@@ -555,6 +610,17 @@ export const InsightsExport: React.FC = () => {
           <div className="py-12 text-center text-xs text-slate-500">
             Generating reliability report...
           </div>
+        ) : isReportError ? (
+          <div className="p-4 rounded-lg bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center justify-between gap-3">
+            <span>Unable to load reliability report.</span>
+            <button
+              type="button"
+              onClick={() => refetchReport()}
+              className="px-3 py-1 bg-rose-900/70 hover:bg-rose-800 rounded text-white font-semibold shrink-0"
+            >
+              Retry
+            </button>
+          </div>
         ) : !reportData ? (
           <div className="py-12 text-center text-xs text-slate-500">
             No report data available for this scope. Head over to Run Lab to launch a test.
@@ -734,8 +800,17 @@ export const InsightsExport: React.FC = () => {
 
       {/* Confirmation Modal for Clearing History */}
       {confirmClearOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm History Purge"
+          onClick={() => setConfirmClearOpen(false)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-700 rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4"
+          >
             <div className="flex items-center gap-2 text-rose-400">
               <AlertTriangle className="w-5 h-5" />
               <h3 className="font-bold text-white text-base">Confirm History Purge</h3>
@@ -750,6 +825,11 @@ export const InsightsExport: React.FC = () => {
               onChange={(e) => setClearInput(e.target.value)}
               className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded text-white text-xs font-mono"
             />
+            {clearMutation.isError && (
+              <div className="p-2.5 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
+                {(clearMutation.error as Error)?.message || 'Unable to clear run history.'}
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 onClick={() => setConfirmClearOpen(false)}

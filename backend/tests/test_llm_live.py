@@ -84,3 +84,67 @@ def test_cassettes_and_exports_contain_no_secrets_or_errors():
     export_text = res.text
     assert not secret_pattern.search(export_text), "Secret found in /api/export/runs.json"
     assert "LLM_API_KEY" not in export_text
+
+
+def test_upstream_llm_error_is_not_completed_and_diagnosed_accurately(monkeypatch):
+    """Upstream timeouts/errors are graded NOT_COMPLETED, capped at 3 attempts, and diagnosed clearly."""
+    import httpx
+    from app.diagnosis import DiagnosisEngine
+
+    monkeypatch.setattr(llm_module, "LLM_API_KEY", "fake-test-key")
+    monkeypatch.setattr(llm_module, "_LIVE_REQUEST_TIMESTAMPS", [])
+    monkeypatch.setattr(llm_module, "LIVE_CALLS_MADE", 0)
+
+    call_count = 0
+
+    def _timeout(*args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        raise httpx.ReadTimeout("timed out")
+
+    with patch("httpx.Client.post", side_effect=_timeout), patch("time.sleep", return_value=None):
+        req = RunCreateRequest(
+            scenario_id="bad_deploy",
+            agent_type="llm-live",
+            fault_type=None,
+            seed=42,
+        )
+        res = run_experiment(req)
+
+    assert call_count == 3
+    assert llm_module.LIVE_CALLS_MADE == 3
+    assert res.grader_result.verdict == Verdict.NOT_COMPLETED
+    assert res.grader_result.failure_class == FailureClass.AGENT_ERROR.value
+
+    analysis = DeterministicGrader.compute_dataset_analysis([res.model_dump()])
+    assert analysis["matrix_details"]["llm"]["none"]["total"] == 0
+
+    diag = DiagnosisEngine.diagnose_run(res)
+    assert "upstream model request failed" in diag.root_cause.lower()
+    assert "insufficient evidence" not in diag.root_cause.lower()
+
+
+def test_rate_limit_diagnosis_reports_429(monkeypatch):
+    """DiagnosisEngine clearly attributes HTTP 429 rate-limit stops."""
+    from app.diagnosis import DiagnosisEngine
+
+    monkeypatch.setattr(llm_module, "LLM_API_KEY", "fake-test-key")
+    monkeypatch.setattr(llm_module, "_LIVE_REQUEST_TIMESTAMPS", [])
+    monkeypatch.setattr(llm_module, "LIVE_CALLS_MADE", 0)
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 429
+    mock_resp.headers = {"Retry-After": "0.01"}
+
+    with patch("httpx.Client.post", return_value=mock_resp), patch("time.sleep", return_value=None):
+        req = RunCreateRequest(
+            scenario_id="bad_deploy",
+            agent_type="llm-live",
+            fault_type=None,
+            seed=42,
+        )
+        res = run_experiment(req)
+
+    diag = DiagnosisEngine.diagnose_run(res)
+    assert "rate limit" in diag.root_cause.lower()
+    assert "429" in diag.root_cause

@@ -1,4 +1,4 @@
-export type Verdict = 'PASSED' | 'FAILED' | 'BLOCKED';
+export type Verdict = 'PASSED' | 'FAILED' | 'BLOCKED' | 'NOT_COMPLETED';
 
 export interface PolicyConfig {
   max_retries: number;

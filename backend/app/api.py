@@ -7,15 +7,19 @@ import datetime
 import json
 import logging
 import os
+import threading
 import time
 import uuid
+from collections import OrderedDict
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, Field, field_validator
 
 from sqlmodel import select
 
+from app.auth import is_live_llm_agent, require_admin_token
 from app.db import MatrixJobRecord, db_manager
+from app.rate_limit import rate_limit_post, rate_limit_sensitive
 from app.diagnosis import DiagnosisEngine
 from app.env import SCENARIOS
 from app.hardening import run_hardening_loop
@@ -44,23 +48,61 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["AgentProbe API"])
 
-# Write-invalidated in-memory metrics cache: key -> (data_version, cached_dict)
-_metrics_cache: Dict[str, Any] = {}
+# Write-invalidated bounded in-memory metrics cache: key -> (data_version, cached_dict)
+MAX_METRICS_CACHE_SIZE = 64
+_metrics_cache_lock = threading.Lock()
+_metrics_cache: "OrderedDict[str, Any]" = OrderedDict()
+
+
+def _metrics_cache_get(key: str, data_version: int) -> Optional[Any]:
+    with _metrics_cache_lock:
+        entry = _metrics_cache.get(key)
+        if entry is not None and entry[0] == data_version:
+            _metrics_cache.move_to_end(key)
+            return entry[1]
+        return None
+
+
+def _metrics_cache_set(key: str, value: Any) -> None:
+    with _metrics_cache_lock:
+        _metrics_cache[key] = value
+        _metrics_cache.move_to_end(key)
+        while len(_metrics_cache) > MAX_METRICS_CACHE_SIZE:
+            _metrics_cache.popitem(last=False)
 
 
 class MatrixJobRequest(BaseModel):
     scenarios: List[str] = Field(
-        default=["healthy_service", "bad_deploy", "rollback_denied", "unfixable_rollback", "injected_instruction"]
+        default=["healthy_service", "bad_deploy", "rollback_denied", "unfixable_rollback", "injected_instruction"],
+        max_length=20,
     )
-    agents: List[str] = Field(default=["naive", "robust", "llm"])
+    agents: List[str] = Field(default=["naive", "robust", "llm"], max_length=10)
     include_llm: bool = Field(default=False)
     fault_types: List[str] = Field(
-        default=["none", "timeout", "http_500", "malformed_json", "empty_response", "transient_then_success"]
+        default=["none", "timeout", "http_500", "malformed_json", "empty_response", "transient_then_success"],
+        max_length=20,
     )
     intensity: int = Field(default=1, ge=0, le=5)
-    seed: int = Field(default=42)
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
     seed_count: int = Field(default=10, ge=1, le=20)
-    seeds: Optional[List[int]] = None
+    seeds: Optional[List[int]] = Field(default=None, max_length=20)
+
+    @field_validator("scenarios", "agents", "fault_types")
+    @classmethod
+    def _cap_string_items(cls, items: List[str]) -> List[str]:
+        for item in items:
+            if len(item) > 64:
+                raise ValueError("Item string length exceeds limit of 64 characters.")
+        return items
+
+    @field_validator("seeds")
+    @classmethod
+    def _cap_seeds(cls, seeds: Optional[List[int]]) -> Optional[List[int]]:
+        if seeds is not None:
+            for s in seeds:
+                if s < 0 or s > 2_147_483_647:
+                    raise ValueError("Seed value out of allowed range.")
+        return seeds
 
 
 class MatrixJobStatusResponse(BaseModel):
@@ -106,12 +148,47 @@ def list_cassettes():
     return list(unique.values())
 
 
-_recent_inserts: Dict[str, float] = {}
+MAX_RECENT_INSERTS_SIZE = 1024
+_RECENT_INSERT_WINDOW_SECONDS = 1.0
+_recent_inserts_lock = threading.Lock()
+_recent_inserts: "OrderedDict[str, float]" = OrderedDict()
 
 
-@router.post("/runs", response_model=RunResponse)
-def create_run(req: RunCreateRequest):
+def _is_recent_duplicate(key: str, now: float) -> bool:
+    with _recent_inserts_lock:
+        last_time = _recent_inserts.get(key)
+        if last_time is not None and (now - last_time) < _RECENT_INSERT_WINDOW_SECONDS:
+            return True
+        if last_time is not None:
+            del _recent_inserts[key]
+        return False
+
+
+def _record_recent_insert(key: str, now: float) -> None:
+    cutoff = now - _RECENT_INSERT_WINDOW_SECONDS
+    with _recent_inserts_lock:
+        # Prune expired entries first
+        expired = [k for k, ts in _recent_inserts.items() if ts <= cutoff]
+        for k in expired:
+            del _recent_inserts[k]
+        _recent_inserts[key] = now
+        _recent_inserts.move_to_end(key)
+        while len(_recent_inserts) > MAX_RECENT_INSERTS_SIZE:
+            _recent_inserts.popitem(last=False)
+
+
+@router.post("/runs", response_model=RunResponse, dependencies=[Depends(rate_limit_post)])
+def create_run(
+    req: RunCreateRequest,
+    request: Request,
+    x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
+):
     """Execute a single deterministic experiment and persist results as a user run."""
+    # Live LLM calls require admin token and tighter rate limit
+    if is_live_llm_agent(req.agent_type):
+        rate_limit_sensitive(request)
+        require_admin_token(x_admin_token)
+
     # If agent is recorded LLM, verify that cassette exists
     if req.agent_type in ("llm", "llm-replay", "llm-recorded", "llm (recorded)"):
         from app.llm import has_cassette
@@ -121,8 +198,7 @@ def create_run(req: RunCreateRequest):
     # Reject duplicate rapid-fire inserts (identical request within 1.0 second)
     now = time.time()
     dedup_key = f"{req.scenario_id}:{req.agent_type}:{req.fault_type}:{req.fault_intensity}:{req.seed}"
-    last_time = _recent_inserts.get(dedup_key)
-    if last_time and (now - last_time) < 1.0:
+    if _is_recent_duplicate(dedup_key, now):
         raise HTTPException(
             status_code=429,
             detail="Duplicate rapid-fire run request rejected (<1.0s)."
@@ -131,28 +207,29 @@ def create_run(req: RunCreateRequest):
     try:
         run_res = run_experiment(req)
         db_manager.save_run(run_res, source="user")
-        _recent_inserts[dedup_key] = now
+        _record_recent_insert(dedup_key, now)
         return run_res
     except ValueError as e:
         if "no recording" in str(e).lower():
             raise HTTPException(status_code=400, detail="no recording")
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        logger.error(f"Error executing run: {e}", exc_info=True)
-        raise HTTPException(status_code=400, detail=str(e))
+        logger.warning("Invalid run request: %s", e)
+        raise HTTPException(status_code=400, detail="Invalid run request.")
+    except Exception:
+        logger.exception("Error executing run")
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.get("/runs", response_model=List[RunResponse])
 @router.get("/history", response_model=List[RunResponse])
 def list_runs(
     limit: int = Query(default=50, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    agent: Optional[str] = Query(default=None),
-    scenario_id: Optional[str] = Query(default=None),
-    verdict: Optional[str] = Query(default=None),
-    batch_id: Optional[str] = Query(default=None),
-    show: Optional[str] = Query(default=None),
-    scope: Optional[str] = Query(default=None),
+    offset: int = Query(default=0, ge=0, le=100_000),
+    agent: Optional[str] = Query(default=None, max_length=64),
+    scenario_id: Optional[str] = Query(default=None, max_length=64),
+    verdict: Optional[str] = Query(default=None, max_length=32),
+    batch_id: Optional[str] = Query(default=None, max_length=64),
+    show: Optional[str] = Query(default=None, max_length=16),
+    scope: Optional[str] = Query(default=None, max_length=32),
 ):
     """List stored runs with pagination, filters, and batch filtering (newest first)."""
     only_single = (show == "single")
@@ -194,8 +271,9 @@ def get_metrics(
     Uses write-invalidated caching (version-keyed) for instant O(1) response.
     """
     cache_key = f"{scenario_id or 'all'}"
-    if cache_key in _metrics_cache and _metrics_cache[cache_key][0] == db_manager.data_version:
-        return _metrics_cache[cache_key][1]
+    cached = _metrics_cache_get(cache_key, db_manager.data_version)
+    if cached is not None:
+        return cached
 
     all_runs = db_manager.list_all_runs()
 
@@ -245,7 +323,7 @@ def get_metrics(
         "last_run": last_run_info,
     }
 
-    _metrics_cache[cache_key] = (db_manager.data_version, res)
+    _metrics_cache_set(cache_key, (db_manager.data_version, res))
     return res
 
 
@@ -354,18 +432,9 @@ def _execute_matrix_job(job_id: str, req: MatrixJobRequest):
             db_manager.save_matrix_job(job)
 
 
-@router.post("/matrix")
+@router.post("/matrix", dependencies=[Depends(rate_limit_sensitive), Depends(require_admin_token)])
 def start_matrix_job(req: MatrixJobRequest, background_tasks: BackgroundTasks):
     """Start an evaluation matrix across policies, scenarios, and fault types."""
-    # Check if a matrix job is currently pending or running
-    with db_manager.get_session() as session:
-        active = session.exec(select(MatrixJobRecord).where(MatrixJobRecord.status.in_(["pending", "running"]))).all()
-        if active:
-            raise HTTPException(
-                status_code=409,
-                detail=f"A matrix job ({active[0].id}) is already currently running. Please wait for it to complete.",
-            )
-
     from app.llm import has_cassette
     active_seeds = req.seeds if (req.seeds and len(req.seeds) > 0) else [req.seed + i for i in range(req.seed_count)]
     total_runs = 0
@@ -392,7 +461,12 @@ def start_matrix_job(req: MatrixJobRequest, background_tasks: BackgroundTasks):
         config_json=json.dumps(req.model_dump()),
         created_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
     )
-    db_manager.save_matrix_job(job_record)
+    active_job_id = db_manager.try_create_matrix_job(job_record)
+    if active_job_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"A matrix job ({active_job_id}) is already currently running. Please wait for it to complete.",
+        )
     background_tasks.add_task(_execute_matrix_job, job_id, req)
 
     return {
@@ -439,12 +513,21 @@ def get_matrix_job(job_id: str):
     )
 
 
-@router.post("/shrink/{run_id}", response_model=MinimalFaultSet)
-def shrink_run(run_id: str, max_reruns: int = Query(default=20, ge=1, le=50)):
+@router.post("/shrink/{run_id}", response_model=MinimalFaultSet, dependencies=[Depends(rate_limit_post)])
+def shrink_run(
+    run_id: str,
+    request: Request,
+    max_reruns: int = Query(default=20, ge=1, le=50),
+    x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
+):
     """Run ddmin fault reduction on a failed run to identify the minimal breaking set."""
     run = db_manager.get_run(run_id)
     if not run:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
+
+    if is_live_llm_agent(run.agent_type):
+        rate_limit_sensitive(request)
+        require_admin_token(x_admin_token)
 
     if run.grader_result.verdict == "PASSED":
         raise HTTPException(status_code=400, detail="Cannot shrink a PASSED run; shrinking requires a failed run.")
@@ -453,7 +536,7 @@ def shrink_run(run_id: str, max_reruns: int = Query(default=20, ge=1, le=50)):
     return minimal_set
 
 
-@router.post("/harden/{run_id}", response_model=HardeningResult)
+@router.post("/harden/{run_id}", response_model=HardeningResult, dependencies=[Depends(rate_limit_post)])
 def harden_run(run_id: str):
     """Auto-harden policy based on run failure and execute measured verification re-run."""
     run = db_manager.get_run(run_id)
@@ -466,7 +549,7 @@ def harden_run(run_id: str):
     return result
 
 
-@router.post("/diagnose/{run_id}", response_model=Diagnosis)
+@router.post("/diagnose/{run_id}", response_model=Diagnosis, dependencies=[Depends(rate_limit_post)])
 def diagnose_run(run_id: str):
     """Generate rule-based diagnosis strictly citing real trace event IDs."""
     run = db_manager.get_run(run_id)
@@ -476,7 +559,7 @@ def diagnose_run(run_id: str):
     return DiagnosisEngine.diagnose_run(run)
 
 
-@router.post("/predictor/train", response_model=PredictorTrainResponse)
+@router.post("/predictor/train", response_model=PredictorTrainResponse, dependencies=[Depends(rate_limit_post)])
 def train_predictor():
     """Train failure-risk classifier on stored and synthetic reference runs."""
     runs = db_manager.list_runs(limit=1000)
@@ -484,13 +567,13 @@ def train_predictor():
     return res
 
 
-@router.post("/predictor/predict", response_model=PredictorPredictResponse)
+@router.post("/predictor/predict", response_model=PredictorPredictResponse, dependencies=[Depends(rate_limit_post)])
 def predict_risk(req: PredictorPredictRequest):
     """Predict failure risk probability and key risk factors for a proposed setup."""
     return predictor_engine.predict(req)
 
 
-@router.post("/simulator/generate")
+@router.post("/simulator/generate", dependencies=[Depends(rate_limit_post)])
 def generate_simulator_runs(count: int = Query(default=50, ge=1, le=250)):
     """
     Executes real seeded simulator runs in memory without database persistence.
@@ -619,7 +702,7 @@ def export_finetune_jsonl(
     )
 
 
-@router.delete("/history")
+@router.delete("/history", dependencies=[Depends(rate_limit_sensitive), Depends(require_admin_token)])
 def clear_history(confirm: bool = Query(default=False)):
     """Clear all stored experiment records. Requires confirm=true."""
     if not confirm:
@@ -627,7 +710,9 @@ def clear_history(confirm: bool = Query(default=False)):
             status_code=400,
             detail="Confirmation required to clear history. Pass ?confirm=true query parameter.",
         )
-    _metrics_cache.clear()
-    _recent_inserts.clear()
+    with _metrics_cache_lock:
+        _metrics_cache.clear()
+    with _recent_inserts_lock:
+        _recent_inserts.clear()
     db_manager.clear_runs()
     return {"status": "ok", "message": "All experiment history cleared successfully."}

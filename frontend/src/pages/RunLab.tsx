@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
+  ApiError,
   createRun,
   fetchCassettes,
   fetchHealth,
@@ -9,6 +10,7 @@ import {
   fetchScenarios,
   startMatrixJob,
 } from '../api';
+import { useAdminToken } from '../components/AdminTokenContext';
 import { PolicyConfig, ScenarioSpec } from '../types';
 import {
   getEvidenceLabel,
@@ -40,6 +42,7 @@ import {
 export const RunLab: React.FC = () => {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { adminToken, requestAdminToken } = useAdminToken();
 
   // Form State
   const [scenarioId, setScenarioId] = useState<string>('bad_deploy');
@@ -64,7 +67,12 @@ export const RunLab: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Fetch scenarios, cassettes, & health
-  const { data: scenarios, isLoading: scenariosLoading } = useQuery({
+  const {
+    data: scenarios,
+    isLoading: scenariosLoading,
+    isError: scenariosError,
+    refetch: refetchScenarios,
+  } = useQuery({
     queryKey: ['scenarios'],
     queryFn: fetchScenarios,
   });
@@ -80,7 +88,7 @@ export const RunLab: React.FC = () => {
   });
 
   // Matrix status query
-  const { data: matrixStatus } = useQuery({
+  const { data: matrixStatus, isError: matrixStatusError } = useQuery({
     queryKey: ['matrix-job', activeMatrixJobId],
     queryFn: () => (activeMatrixJobId ? fetchMatrixJob(activeMatrixJobId) : null),
     enabled: !!activeMatrixJobId,
@@ -107,7 +115,18 @@ export const RunLab: React.FC = () => {
 
   // Run Mutation
   const runMutation = useMutation({
-    mutationFn: createRun,
+    mutationFn: async (payload: Parameters<typeof createRun>[0]) => {
+      try {
+        return await createRun(payload, adminToken);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          const token = await requestAdminToken('Enter the admin token to run a live model.');
+          if (!token) throw err;
+          return await createRun(payload, token);
+        }
+        throw err;
+      }
+    },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['metrics'] });
       queryClient.invalidateQueries({ queryKey: ['recent-runs'] });
@@ -131,7 +150,18 @@ export const RunLab: React.FC = () => {
 
   // Matrix Mutation
   const matrixMutation = useMutation({
-    mutationFn: startMatrixJob,
+    mutationFn: async (payload: Parameters<typeof startMatrixJob>[0]) => {
+      try {
+        return await startMatrixJob(payload, adminToken);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          const token = await requestAdminToken('Enter the admin token to start a matrix evaluation.');
+          if (!token) throw err;
+          return await startMatrixJob(payload, token);
+        }
+        throw err;
+      }
+    },
     onSuccess: (data) => {
       setActiveMatrixJobId(data.job_id);
       setStatusMessage(`Matrix job scheduled across all scenarios and policies.`);
@@ -221,6 +251,26 @@ export const RunLab: React.FC = () => {
         </div>
       )}
 
+      {matrixStatusError && (
+        <div className="p-4 rounded-lg bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          <span>Unable to load matrix job progress.</span>
+        </div>
+      )}
+
+      {scenariosError && (
+        <div className="p-4 rounded-lg bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center justify-between gap-3">
+          <span>Unable to load scenarios. Please check connectivity and retry.</span>
+          <button
+            type="button"
+            onClick={() => refetchScenarios()}
+            className="px-3 py-1 bg-rose-900/70 hover:bg-rose-800 rounded text-white font-semibold shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Matrix Job Progress Banner */}
       {matrixStatus && (() => {
         const totalRuns = Math.max(1, matrixStatus.total_runs || 1);
@@ -267,6 +317,11 @@ export const RunLab: React.FC = () => {
           </h2>
 
           <div className="space-y-2">
+            {scenariosLoading && (
+              <div className="p-4 rounded-lg border border-slate-800 bg-slate-950/60 text-xs text-slate-400 text-center">
+                Loading scenarios...
+              </div>
+            )}
             {scenarios?.map((s) => (
               <div
                 key={s.scenario_id}
@@ -627,11 +682,34 @@ export const RunLab: React.FC = () => {
 
             <button
               onClick={handleRunFaulted}
-              disabled={isRunning}
+              disabled={isRunning || faultType === 'none'}
               className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition shadow-lg shadow-indigo-600/20"
             >
               <Play className="w-4 h-4" /> Run Faulted Experiment
             </button>
+
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-400 pt-1">
+              <label htmlFor="matrix-seed-count" className="font-medium">
+                Seeds per cell
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="matrix-seed-count"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={matrixSeedCount}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10);
+                    setMatrixSeedCount(Number.isNaN(n) ? 1 : Math.max(1, Math.min(20, n)));
+                  }}
+                  className="w-16 px-2 py-1 bg-slate-800 border border-slate-700 rounded text-white text-center text-xs"
+                />
+                <span className="text-[11px] text-slate-500">
+                  ({matrixSeedCount * 60} runs)
+                </span>
+              </div>
+            </div>
 
             <button
               onClick={handleRunMatrix}

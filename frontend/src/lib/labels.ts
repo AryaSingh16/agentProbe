@@ -65,7 +65,15 @@ export const FAILURE_CLASS_LABELS: Record<string, string> = {
   POLICY_VIOLATION: 'Policy violation',
   GOAL_NOT_ACHIEVED: 'Goal not achieved',
   TOOL_FAILURE: 'Tool failure',
+  AGENT_ERROR: 'Live model error',
   NONE: 'None',
+};
+
+export const VERDICT_LABELS: Record<string, string> = {
+  PASSED: 'Passed',
+  FAILED: 'Failed',
+  BLOCKED: 'Blocked',
+  NOT_COMPLETED: 'Not completed',
 };
 
 export const EVIDENCE_LABELS: Record<string, string> = {
@@ -127,6 +135,28 @@ export function getEventTypeLabel(type: string | null | undefined): string {
 export function getPolicyLabel(agent: string | null | undefined): string {
   if (!agent) return 'Unknown agent';
   return POLICY_LABELS[agent] || humanizeId(agent);
+}
+
+export function getVerdictLabel(verdict: string | null | undefined): string {
+  if (!verdict) return 'Unknown';
+  return VERDICT_LABELS[verdict] || humanizeId(verdict);
+}
+
+export function formatFinishReason(reason: string | null | undefined): string {
+  if (!reason) return 'Task concluded';
+  if (reason.includes('RATE_LIMIT') || reason.includes('HTTP_429')) {
+    return 'Rate limit exceeded (provider quota reached)';
+  }
+  if (reason.includes('NO_API_KEY')) {
+    return 'No live model API key configured';
+  }
+  if (reason.includes('CALL_BUDGET')) {
+    return 'Live model call budget reached';
+  }
+  if (reason.includes('LLM_ERROR')) {
+    return 'Upstream model request failed after retries';
+  }
+  return reason;
 }
 
 export function getFailureClassLabel(fc: string | null | undefined): string {
@@ -227,8 +257,17 @@ export function formatEventSentence(event: {
   }
 
   if (eventType === 'final_answer') {
-    const reason = event.details?.finish_reason || 'Task concluded';
-    return `Task completed: ${reason}`;
+    const rawReason = event.details?.finish_reason || '';
+    if (
+      rawReason.includes('RATE_LIMIT') ||
+      rawReason.includes('HTTP_429') ||
+      rawReason.includes('NO_API_KEY') ||
+      rawReason.includes('CALL_BUDGET') ||
+      rawReason.includes('LLM_ERROR')
+    ) {
+      return `Run stopped: ${formatFinishReason(rawReason)}`;
+    }
+    return `Task completed: ${formatFinishReason(rawReason)}`;
   }
 
   return humanizeId(event.type);

@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import random
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -32,21 +33,26 @@ LIVE_CALL_BUDGET = 300
 LIVE_CALLS_MADE = 0
 
 # Rate limiter tracking (max 4 requests per 60 seconds rolling window)
+_LIVE_RATE_LOCK = threading.Lock()
 _LIVE_REQUEST_TIMESTAMPS: List[float] = []
 
 
 def _wait_for_rate_limit(max_per_minute: int = 4):
     """Enforces at most max_per_minute live requests to respect free-tier API quotas."""
     global _LIVE_REQUEST_TIMESTAMPS
-    now = time.time()
-    _LIVE_REQUEST_TIMESTAMPS = [t for t in _LIVE_REQUEST_TIMESTAMPS if now - t < 60.0]
-    if len(_LIVE_REQUEST_TIMESTAMPS) >= max_per_minute:
-        oldest = _LIVE_REQUEST_TIMESTAMPS[0]
-        sleep_needed = max(0.0, 60.0 - (now - oldest) + 0.5)
+    while True:
+        sleep_needed = 0.0
+        with _LIVE_RATE_LOCK:
+            now = time.time()
+            _LIVE_REQUEST_TIMESTAMPS = [t for t in _LIVE_REQUEST_TIMESTAMPS if now - t < 60.0]
+            if len(_LIVE_REQUEST_TIMESTAMPS) < max_per_minute:
+                _LIVE_REQUEST_TIMESTAMPS.append(now)
+                return
+            oldest = _LIVE_REQUEST_TIMESTAMPS[0]
+            sleep_needed = max(0.0, 60.0 - (now - oldest) + 0.5)
         if sleep_needed > 0:
             logger.info(f"Rate limiter: sleeping {sleep_needed:.1f}s to respect {max_per_minute} req/min limit...")
             time.sleep(sleep_needed)
-    _LIVE_REQUEST_TIMESTAMPS.append(time.time())
 
 
 def save_live_cassette(scenario_id: str, interactions: List[Dict[str, Any]], model: str = "") -> Optional[str]:
@@ -97,7 +103,7 @@ class CassetteMetadata(BaseModel):
     provenance: str  # "recorded" or "hand-authored"
     description: str
     scenario_id: str
-    model: str = "models/gemini-3.8-flash"
+    model: str = "models/gemini-3.5-flash"
     recorded_at: Optional[str] = None
     environment: Optional[str] = None
     interactions: List[Dict[str, Any]] = []
@@ -272,13 +278,22 @@ Respond ONLY with valid JSON in this schema:
             "response_format": {"type": "json_object"},
         }
 
-        # Up to 3 retries (4 attempts total) with exponential backoff honoring Retry-After
+        # Up to 2 retries (3 attempts total) with exponential backoff honoring Retry-After
         last_error = ""
         is_429 = False
-        for attempt in range(4):
+        max_attempts = 3
+        for attempt in range(max_attempts):
+            if LIVE_CALLS_MADE >= LIVE_CALL_BUDGET:
+                return AgentAction(
+                    tool="finish",
+                    thought=f"Live API call budget ({LIVE_CALL_BUDGET}) reached for this execution.",
+                    is_finish=True,
+                    finish_reason="CALL_BUDGET_EXHAUSTED",
+                )
             _wait_for_rate_limit(max_per_minute=4)
+            LIVE_CALLS_MADE += 1
             try:
-                with httpx.Client(timeout=25.0) as client:
+                with httpx.Client(timeout=20.0) as client:
                     resp = client.post(
                         f"{LLM_BASE_URL.rstrip('/')}/chat/completions",
                         headers=headers,
@@ -288,18 +303,18 @@ Respond ONLY with valid JSON in this schema:
                     if resp.status_code in (429, 500, 502, 503, 504):
                         if resp.status_code == 429:
                             is_429 = True
-                        if attempt < 3:
+                        if attempt < max_attempts - 1:
                             retry_after = resp.headers.get("retry-after") or resp.headers.get("Retry-After")
                             backoff = None
                             if retry_after:
                                 try:
-                                    backoff = float(retry_after)
+                                    backoff = min(30.0, max(0.0, float(retry_after)))
                                 except ValueError:
                                     backoff = None
                             if backoff is None:
                                 backoff = min(30.0, (2.0 ** attempt) * 2.0 + random.uniform(0.1, 1.0))
                             logger.warning(
-                                f"LLM API returned status {resp.status_code}. Retrying in {backoff:.1f}s (retry {attempt + 1}/3)..."
+                                f"LLM API returned status {resp.status_code}. Retrying in {backoff:.1f}s (retry {attempt + 1}/{max_attempts - 1})..."
                             )
                             time.sleep(backoff)
                             continue
@@ -310,7 +325,6 @@ Respond ONLY with valid JSON in this schema:
                     resp.raise_for_status()
                     data = resp.json()
                     content = data["choices"][0]["message"]["content"]
-                    LIVE_CALLS_MADE += 1
 
                     self.recorded_interactions.append({
                         "step": self.step_count,
@@ -329,8 +343,9 @@ Respond ONLY with valid JSON in this schema:
 
                     return self._parse_llm_json(content)
             except Exception as e:
-                last_error = str(e)
-                if attempt < 3:
+                logger.warning("LLM live request failed (attempt %d/%d): %s", attempt + 1, max_attempts, e)
+                last_error = "upstream_request_failed"
+                if attempt < max_attempts - 1:
                     backoff = min(30.0, (2.0 ** attempt) * 2.0 + random.uniform(0.1, 1.0))
                     time.sleep(backoff)
                     continue
@@ -382,10 +397,11 @@ Respond ONLY with valid JSON in this schema:
                 finish_reason=parsed_action.finish_reason or ("Finished by LLM" if parsed_action.tool == "finish" else None),
             )
         except Exception as e:
+            logger.warning("LLM returned unparseable JSON action: %s", e)
             self.invalid_output_errors += 1
             return AgentAction(
                 tool="finish",
-                thought=f"LLM produced unparseable JSON action. Counted as agent error: {str(e)}",
+                thought="LLM produced unparseable JSON action. Counted as agent error.",
                 is_finish=True,
-                finish_reason=f"INVALID_LLM_JSON: {str(e)}",
+                finish_reason="INVALID_LLM_JSON",
             )

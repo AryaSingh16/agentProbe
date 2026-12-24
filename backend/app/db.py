@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import shutil
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from sqlmodel import Field, Session, SQLModel, create_engine, select
@@ -67,6 +68,7 @@ class DatabaseManager:
         self.db_url = db_url
         self.engine = None
         self.data_version: int = 0
+        self._matrix_lock = threading.Lock()
         self._init_db()
 
     def _get_sqlite_filepath(self) -> Optional[Path]:
@@ -75,13 +77,28 @@ class DatabaseManager:
             return Path(path_str).resolve()
         return None
 
+    def _create_engine(self):
+        is_sqlite = "sqlite" in self.db_url
+        connect_args = {"check_same_thread": False, "timeout": 5.0} if is_sqlite else {}
+        engine = create_engine(self.db_url, connect_args=connect_args)
+        if is_sqlite:
+            from sqlalchemy import event
+
+            @event.listens_for(engine, "connect")
+            def _set_sqlite_pragmas(dbapi_connection, _connection_record):
+                cursor = dbapi_connection.cursor()
+                cursor.execute("PRAGMA journal_mode=WAL")
+                cursor.execute("PRAGMA busy_timeout=5000")
+                cursor.close()
+        return engine
+
     def _init_db(self):
         file_path = self._get_sqlite_filepath()
         if file_path:
             file_path.parent.mkdir(parents=True, exist_ok=True)
 
         try:
-            self.engine = create_engine(self.db_url, connect_args={"check_same_thread": False} if "sqlite" in self.db_url else {})
+            self.engine = self._create_engine()
             SQLModel.metadata.create_all(self.engine)
             # Additive migration: check if 'source' and 'batch_id' exist in 'runs'
             from sqlalchemy import text
@@ -102,6 +119,8 @@ class DatabaseManager:
             # Quick integrity probe
             with Session(self.engine) as session:
                 session.exec(select(RunRecord).limit(1)).all()
+
+            self._ensure_active_matrix_unique_index()
         except Exception as e:
             logger.error(f"Database initialization or integrity probe failed: {e}. Recovering cleanly...")
             if self.engine is not None:
@@ -115,8 +134,21 @@ class DatabaseManager:
                     logger.error(f"Failed to move corrupted db: {move_err}")
 
             # Re-initialize clean engine and tables
-            self.engine = create_engine(self.db_url, connect_args={"check_same_thread": False} if "sqlite" in self.db_url else {})
+            self.engine = self._create_engine()
             SQLModel.metadata.create_all(self.engine)
+            self._ensure_active_matrix_unique_index()
+
+    def _ensure_active_matrix_unique_index(self):
+        """Fail stale/duplicate active matrix jobs BEFORE creating the partial unique index."""
+        from sqlalchemy import text
+        self.fail_stale_matrix_jobs()
+        with self.engine.connect() as conn:
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_single_active_matrix_job "
+                "ON matrix_jobs ((1)) "
+                "WHERE status IN ('pending', 'running')"
+            ))
+            conn.commit()
 
     def close(self):
         if self.engine is not None:
@@ -292,6 +324,67 @@ class DatabaseManager:
     def get_matrix_job(self, job_id: str) -> Optional[MatrixJobRecord]:
         with self.get_session() as session:
             return session.get(MatrixJobRecord, job_id)
+
+    def try_create_matrix_job(self, job: MatrixJobRecord) -> Optional[str]:
+        """Atomically insert a pending/running matrix job if no other active job exists.
+        Returns None on success, or the existing active job_id on conflict.
+        """
+        from sqlalchemy import text
+        from sqlalchemy.exc import IntegrityError
+
+        with self._matrix_lock:
+            with self.engine.connect() as conn:
+                try:
+                    if "sqlite" in self.db_url:
+                        conn.execute(text("BEGIN IMMEDIATE"))
+                    existing = conn.execute(text(
+                        "SELECT id FROM matrix_jobs WHERE status IN ('pending', 'running') LIMIT 1"
+                    )).first()
+                    if existing:
+                        conn.rollback()
+                        return str(existing[0])
+                    conn.execute(
+                        text(
+                            "INSERT INTO matrix_jobs (id, status, config_json, results_json, created_at, completed_at) "
+                            "VALUES (:id, :status, :config_json, :results_json, :created_at, :completed_at)"
+                        ),
+                        {
+                            "id": job.id,
+                            "status": job.status,
+                            "config_json": job.config_json,
+                            "results_json": job.results_json,
+                            "created_at": job.created_at,
+                            "completed_at": job.completed_at,
+                        },
+                    )
+                    conn.commit()
+                    self.data_version += 1
+                    return None
+                except IntegrityError:
+                    conn.rollback()
+                    active = conn.execute(text(
+                        "SELECT id FROM matrix_jobs WHERE status IN ('pending', 'running') LIMIT 1"
+                    )).first()
+                    return str(active[0]) if active else "active"
+
+    def fail_stale_matrix_jobs(self) -> int:
+        """Mark any leftover pending/running matrix jobs as failed (e.g. after crash/restart)."""
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        count = 0
+        with self.get_session() as session:
+            stale_jobs = session.exec(
+                select(MatrixJobRecord).where(MatrixJobRecord.status.in_(["pending", "running"]))
+            ).all()
+            for job in stale_jobs:
+                job.status = "failed"
+                job.completed_at = now_iso
+                session.add(job)
+                count += 1
+            if count:
+                session.commit()
+                self.data_version += 1
+                logger.warning("Marked %d stale matrix job(s) as failed.", count)
+        return count
 
     def _record_to_response(self, r: RunRecord) -> RunResponse:
         policy = PolicyConfig(**json.loads(r.policy_json))

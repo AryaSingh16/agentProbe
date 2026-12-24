@@ -15,6 +15,31 @@ import {
 
 const API_BASE = '/api';
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+function buildAdminHeaders(base: Record<string, string>, adminToken?: string): Record<string, string> {
+  if (adminToken && adminToken.trim()) {
+    return { ...base, 'X-Admin-Token': adminToken.trim() };
+  }
+  return base;
+}
+
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  const err = await res.json().catch(() => null);
+  if (err?.detail) return err.detail;
+  if (res.status === 504) {
+    return 'The request timed out waiting for the server. Live model runs may still finish in the background.';
+  }
+  return fallback;
+}
+
 export async function fetchHealth() {
   const res = await fetch(`${API_BASE}/health`);
   if (!res.ok) throw new Error('Failed to fetch health status');
@@ -75,22 +100,24 @@ export async function fetchRun(runId: string): Promise<RunResponse> {
   return res.json();
 }
 
-export async function createRun(payload: {
-  scenario_id: string;
-  agent_type: string;
-  policy_config?: PolicyConfig;
-  fault_type?: string | null;
-  fault_intensity?: number;
-  seed?: number;
-}): Promise<RunResponse> {
+export async function createRun(
+  payload: {
+    scenario_id: string;
+    agent_type: string;
+    policy_config?: PolicyConfig;
+    fault_type?: string | null;
+    fault_intensity?: number;
+    seed?: number;
+  },
+  adminToken?: string
+): Promise<RunResponse> {
   const res = await fetch(`${API_BASE}/runs`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildAdminHeaders({ 'Content-Type': 'application/json' }, adminToken),
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: 'Failed to create run' }));
-    throw new Error(err.detail || 'Failed to create run');
+    throw new ApiError(await readErrorMessage(res, 'Failed to create run'), res.status);
   }
   return res.json();
 }
@@ -165,37 +192,42 @@ export async function fetchReport(scope: string = 'all', runId?: string): Promis
   return res.json();
 }
 
-export async function startMatrixJob(payload: {
-  scenarios: string[];
-  agents: string[];
-  fault_types: string[];
-  intensity: number;
-  seed: number;
-  seed_count?: number;
-  include_llm?: boolean;
-}): Promise<{ job_id: string; total_runs: number; message: string }> {
+export async function startMatrixJob(
+  payload: {
+    scenarios: string[];
+    agents: string[];
+    fault_types: string[];
+    intensity: number;
+    seed: number;
+    seed_count?: number;
+    include_llm?: boolean;
+  },
+  adminToken?: string
+): Promise<{ job_id: string; total_runs: number; message: string }> {
   const res = await fetch(`${API_BASE}/matrix`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildAdminHeaders({ 'Content-Type': 'application/json' }, adminToken),
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error('Failed to start matrix job');
+  if (!res.ok) {
+    throw new ApiError(await readErrorMessage(res, 'Failed to start matrix job'), res.status);
+  }
   return res.json();
 }
 
 export async function fetchMatrixJob(jobId: string): Promise<MatrixJobStatusResponse> {
   const res = await fetch(`${API_BASE}/matrix/${jobId}`);
-  if (!res.ok) throw new Error(`Matrix job ${jobId} not found`);
+  if (!res.ok) throw new ApiError(`Matrix job ${jobId} not found`, res.status);
   return res.json();
 }
 
-export async function shrinkRun(runId: string, maxReruns = 20): Promise<MinimalFaultSet> {
+export async function shrinkRun(runId: string, maxReruns = 20, adminToken?: string): Promise<MinimalFaultSet> {
   const res = await fetch(`${API_BASE}/shrink/${runId}?max_reruns=${maxReruns}`, {
     method: 'POST',
+    headers: buildAdminHeaders({}, adminToken),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: 'Failed to shrink run' }));
-    throw new Error(err.detail || 'Failed to shrink run');
+    throw new ApiError(await readErrorMessage(res, 'Failed to shrink run'), res.status);
   }
   return res.json();
 }
@@ -240,9 +272,14 @@ export async function predictRisk(payload: {
   return res.json();
 }
 
-export async function clearHistory(): Promise<void> {
-  const res = await fetch(`${API_BASE}/history?confirm=true`, { method: 'DELETE' });
-  if (!res.ok) throw new Error('Failed to clear run history');
+export async function clearHistory(adminToken?: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/history?confirm=true`, {
+    method: 'DELETE',
+    headers: buildAdminHeaders({}, adminToken),
+  });
+  if (!res.ok) {
+    throw new ApiError(await readErrorMessage(res, 'Failed to clear run history'), res.status);
+  }
 }
 
 export async function generateSimulatorRuns(count = 50): Promise<{

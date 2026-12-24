@@ -180,7 +180,7 @@ class RobustAgent(BaseAgent):
                         last_res = parsed
                     except Exception as e:
                         is_error = True
-                        error_reason = f"Schema validation error: unparseable JSON ({str(e)})"
+                        error_reason = "Schema validation error: unparseable JSON"
                 elif last_res is None or last_res == "":
                     is_error = True
                     error_reason = "Schema validation error: empty response body"

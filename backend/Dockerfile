@@ -33,6 +33,7 @@ USER appuser
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app \
+    ENVIRONMENT=production \
     DATABASE_URL=sqlite:////app/data/agentprobe.db
 
 EXPOSE 8000

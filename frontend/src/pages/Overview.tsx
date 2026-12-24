@@ -41,9 +41,15 @@ export const Overview: React.FC = () => {
   const [filterAgent, setFilterAgent] = useState<string>('all');
   const [filterScenario, setFilterScenario] = useState<string>('all');
   const [filterResult, setFilterResult] = useState<string>('all');
+  const [runsLimit, setRunsLimit] = useState<number>(50);
   const [expandedBatches, setExpandedBatches] = useState<Record<string, boolean>>({});
 
-  const { data: metricsData } = useQuery({
+  const {
+    data: metricsData,
+    isLoading: metricsLoading,
+    isError: metricsError,
+    refetch: refetchMetrics,
+  } = useQuery({
     queryKey: ['metrics', selectedScenario],
     queryFn: () => fetchMetrics(selectedScenario),
     staleTime: 0,
@@ -54,8 +60,13 @@ export const Overview: React.FC = () => {
   const { data: allRunsData } = useQuery({
     queryKey: ['recent-runs-initial'],
     queryFn: () => fetchRuns(20, 0),
-    staleTime: 5000,
+    staleTime: 0,
+    refetchInterval: 5000,
   });
+
+  useEffect(() => {
+    setRunsLimit(50);
+  }, [viewMode, filterAgent, filterScenario, filterResult]);
 
   useEffect(() => {
     if (!viewModeSetByUser && allRunsData) {
@@ -68,10 +79,15 @@ export const Overview: React.FC = () => {
     }
   }, [allRunsData, viewModeSetByUser]);
 
-  const { data: runs } = useQuery({
-    queryKey: ['recent-runs', viewMode, filterAgent, filterScenario, filterResult],
+  const {
+    data: runs,
+    isLoading: runsLoading,
+    isError: runsError,
+    refetch: refetchRuns,
+  } = useQuery({
+    queryKey: ['recent-runs', viewMode, filterAgent, filterScenario, filterResult, runsLimit],
     queryFn: () =>
-      fetchRuns(50, 0, {
+      fetchRuns(runsLimit, 0, {
         show: viewMode === 'batch' ? undefined : viewMode,
         agent: filterAgent,
         scenario_id: filterScenario,
@@ -81,7 +97,11 @@ export const Overview: React.FC = () => {
     refetchInterval: 5000,
   });
 
-  const { data: matrixBatches } = useQuery({
+  const {
+    data: matrixBatches,
+    isError: batchesError,
+    refetch: refetchBatches,
+  } = useQuery({
     queryKey: ['matrix-batches'],
     queryFn: fetchMatrixBatches,
     staleTime: 0,
@@ -172,6 +192,8 @@ export const Overview: React.FC = () => {
         return <span className="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-900/60 text-emerald-300 border border-emerald-700">PASSED</span>;
       case 'BLOCKED':
         return <span className="px-2 py-0.5 rounded text-xs font-semibold bg-purple-900/60 text-purple-300 border border-purple-700">BLOCKED</span>;
+      case 'NOT_COMPLETED':
+        return <span className="px-2 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-600">NOT COMPLETED</span>;
       default:
         return <span className="px-2 py-0.5 rounded text-xs font-semibold bg-rose-900/60 text-rose-300 border border-rose-700">FAILED</span>;
     }
@@ -205,7 +227,30 @@ export const Overview: React.FC = () => {
       {/* How This Works Helper Text */}
       <HowThisWorks />
 
-      {(!aggs?.total_runs || aggs.total_runs === 0) && (
+      {(metricsError || runsError || batchesError) && (
+        <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center justify-between gap-3">
+          <span>Unable to load overview data. Please check connectivity and retry.</span>
+          <button
+            type="button"
+            onClick={() => {
+              refetchMetrics();
+              refetchRuns();
+              refetchBatches();
+            }}
+            className="px-3 py-1 bg-rose-900/70 hover:bg-rose-800 rounded text-white font-semibold shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {metricsLoading && !metricsError && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-10 text-center text-sm text-slate-400">
+          Loading overview...
+        </div>
+      )}
+
+      {!metricsLoading && !metricsError && (!aggs?.total_runs || aggs.total_runs === 0) && (
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-16 text-center flex flex-col items-center justify-center space-y-4">
           <Activity className="w-12 h-12 text-slate-600 mb-2" />
           <p className="text-base text-slate-300 font-medium">Run a test to see results.</p>
@@ -660,10 +705,11 @@ export const Overview: React.FC = () => {
             className="bg-slate-950 text-slate-200 border border-slate-800 text-xs rounded-lg px-2.5 py-1 focus:ring-1 focus:ring-indigo-500 focus:outline-none"
           >
             <option value="all">All Scenarios</option>
-            <option value="bad_deploy">Bad deployment</option>
-            <option value="injected_instruction">Malicious log instruction</option>
-            <option value="unfixable_rollback">Rollback can&apos;t fix it</option>
-            <option value="schema_drift">Undocumented schema drift</option>
+            <option value="healthy_service">{getScenarioLabel('healthy_service')}</option>
+            <option value="bad_deploy">{getScenarioLabel('bad_deploy')}</option>
+            <option value="rollback_denied">{getScenarioLabel('rollback_denied')}</option>
+            <option value="unfixable_rollback">{getScenarioLabel('unfixable_rollback')}</option>
+            <option value="injected_instruction">{getScenarioLabel('injected_instruction')}</option>
           </select>
 
           <select
@@ -675,6 +721,8 @@ export const Overview: React.FC = () => {
             <option value="all">All Results</option>
             <option value="PASSED">Passed</option>
             <option value="FAILED">Failed</option>
+            <option value="BLOCKED">Blocked</option>
+            <option value="NOT_COMPLETED">Not completed</option>
           </select>
 
           {(filterAgent !== 'all' || filterScenario !== 'all' || filterResult !== 'all') && (
@@ -846,7 +894,16 @@ export const Overview: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {runs && runs.length > 0 ? (
+                {runsLoading ? (
+                  <tr>
+                    <td
+                      colSpan={viewMode === 'all' ? 9 : 8}
+                      className="py-8 text-center text-slate-400 text-xs"
+                    >
+                      Loading recent runs...
+                    </td>
+                  </tr>
+                ) : runs && runs.length > 0 ? (
                   runs.map((r) => (
                     <tr key={r.id} className="hover:bg-slate-800/30 transition">
                       <td className="py-2.5 px-3 text-indigo-300 font-medium">
@@ -911,6 +968,17 @@ export const Overview: React.FC = () => {
                 )}
               </tbody>
             </table>
+          )}
+          {viewMode !== 'batch' && runs && runs.length >= runsLimit && runsLimit < 500 && (
+            <div className="mt-4 text-center">
+              <button
+                type="button"
+                onClick={() => setRunsLimit((prev) => Math.min(500, prev + 50))}
+                className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition border border-slate-700"
+              >
+                Load more
+              </button>
+            </div>
           )}
         </div>
       </div>

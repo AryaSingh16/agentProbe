@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
+  ApiError,
   diagnoseRun,
   fetchRun,
   fetchRuns,
   hardenRun,
   shrinkRun,
 } from '../api';
+import { useAdminToken } from '../components/AdminTokenContext';
 import {
   Diagnosis,
   HardeningResult,
@@ -25,6 +27,7 @@ import {
   getPolicyLabel,
   getScenarioLabel,
   getToolLabel,
+  getVerdictLabel,
 } from '../lib/labels';
 import {
   AlertCircle,
@@ -49,6 +52,7 @@ import {
 export const TraceDiagnosis: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
+  const { adminToken, requestAdminToken } = useAdminToken();
 
   const urlRunId = searchParams.get('runId');
   const [selectedRunId, setSelectedRunId] = useState<string>(urlRunId || '');
@@ -66,13 +70,29 @@ export const TraceDiagnosis: React.FC = () => {
   const [toolFilter, setToolFilter] = useState<string>('all');
   const [selectedEvent, setSelectedEvent] = useState<TraceEvent | null>(null);
 
+  useEffect(() => {
+    if (!selectedEvent) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedEvent(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedEvent]);
+
   // Shrinker & Hardening state
   const [shrinkResult, setShrinkResult] = useState<MinimalFaultSet | null>(null);
   const [hardeningResult, setHardeningResult] = useState<HardeningResult | null>(null);
   const [diagnosisData, setDiagnosisData] = useState<Diagnosis | null>(null);
+  const [diagnosisError, setDiagnosisError] = useState<string | null>(null);
+  const [diagnosisLoading, setDiagnosisLoading] = useState<boolean>(false);
 
   // Fetch runs list for selector
-  const { data: runsList } = useQuery({
+  const {
+    data: runsList,
+    isLoading: runsListLoading,
+    isError: runsListError,
+    refetch: refetchRunsList,
+  } = useQuery({
     queryKey: ['runs-list'],
     queryFn: () => fetchRuns(50, 0),
     refetchInterval: 5000,
@@ -88,14 +108,23 @@ export const TraceDiagnosis: React.FC = () => {
   }, [runsList, selectedRunId, setSearchParams]);
 
   // Primary Run Query
-  const { data: currentRun, isLoading: runLoading } = useQuery({
+  const {
+    data: currentRun,
+    isLoading: runLoading,
+    isError: runError,
+    refetch: refetchRun,
+  } = useQuery({
     queryKey: ['run', selectedRunId],
     queryFn: () => (selectedRunId ? fetchRun(selectedRunId) : null),
     enabled: !!selectedRunId,
   });
 
   // Compare Run Query
-  const { data: compareRun } = useQuery({
+  const {
+    data: compareRun,
+    isLoading: compareRunLoading,
+    isError: compareRunError,
+  } = useQuery({
     queryKey: ['run', compareRunId],
     queryFn: () => (compareRunId ? fetchRun(compareRunId) : null),
     enabled: !!compareRunId && isCompareMode,
@@ -105,16 +134,43 @@ export const TraceDiagnosis: React.FC = () => {
   useEffect(() => {
     setShrinkResult(null);
     setHardeningResult(null);
+    setDiagnosisError(null);
     if (selectedRunId) {
+      let active = true;
+      setDiagnosisLoading(true);
       diagnoseRun(selectedRunId)
-        .then((diag) => setDiagnosisData(diag))
-        .catch(() => setDiagnosisData(null));
+        .then((diag) => {
+          if (active) setDiagnosisData(diag);
+        })
+        .catch(() => {
+          if (active) {
+            setDiagnosisData(null);
+            setDiagnosisError('Unable to load diagnosis for this run.');
+          }
+        })
+        .finally(() => {
+          if (active) setDiagnosisLoading(false);
+        });
+      return () => {
+        active = false;
+      };
     }
   }, [selectedRunId]);
 
   // Shrink Mutation
   const shrinkMutation = useMutation({
-    mutationFn: (runId: string) => shrinkRun(runId, 20),
+    mutationFn: async (runId: string) => {
+      try {
+        return await shrinkRun(runId, 20, adminToken);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          const token = await requestAdminToken('Enter the admin token to reduce a live model run.');
+          if (!token) throw err;
+          return await shrinkRun(runId, 20, token);
+        }
+        throw err;
+      }
+    },
     onSuccess: (data) => setShrinkResult(data),
   });
 
@@ -124,7 +180,14 @@ export const TraceDiagnosis: React.FC = () => {
     onSuccess: (data) => {
       setHardeningResult(data);
       queryClient.invalidateQueries({ queryKey: ['runs-list'] });
+      queryClient.invalidateQueries({ queryKey: ['runs-list-for-report'] });
+      queryClient.invalidateQueries({ queryKey: ['recent-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['recent-runs-initial'] });
+      queryClient.invalidateQueries({ queryKey: ['matrix-batches'] });
       queryClient.invalidateQueries({ queryKey: ['metrics'] });
+      queryClient.invalidateQueries({ queryKey: ['report-data'] });
+      queryClient.invalidateQueries({ queryKey: ['runs'] });
+      queryClient.invalidateQueries({ queryKey: ['history'] });
     },
   });
 
@@ -140,6 +203,12 @@ export const TraceDiagnosis: React.FC = () => {
         return (
           <span className="px-2.5 py-1 rounded text-xs font-semibold bg-purple-900/60 text-purple-300 border border-purple-700">
             BLOCKED
+          </span>
+        );
+      case 'NOT_COMPLETED':
+        return (
+          <span className="px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-600">
+            NOT COMPLETED
           </span>
         );
       default:
@@ -245,7 +314,7 @@ export const TraceDiagnosis: React.FC = () => {
             >
               {runsList?.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {formatRunId(r.id)} ({getScenarioLabel(r.scenario_id)} - {r.grader_result.verdict})
+                  {formatRunId(r.id)} ({getScenarioLabel(r.scenario_id)} - {getVerdictLabel(r.grader_result.verdict)})
                 </option>
               ))}
             </select>
@@ -269,6 +338,7 @@ export const TraceDiagnosis: React.FC = () => {
           <div className="mt-4 pt-4 border-t border-slate-800 flex items-center gap-3">
             <span className="text-xs text-indigo-300 font-medium">Compare with:</span>
             <select
+              aria-label="Compare with run"
               value={compareRunId}
               onChange={(e) => setCompareRunId(e.target.value)}
               className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-xs"
@@ -278,7 +348,7 @@ export const TraceDiagnosis: React.FC = () => {
                 ?.filter((r) => r.id !== selectedRunId)
                 .map((r) => (
                   <option key={r.id} value={r.id}>
-                    {formatRunId(r.id)} ({getScenarioLabel(r.scenario_id)} - {r.grader_result.verdict})
+                    {formatRunId(r.id)} ({getScenarioLabel(r.scenario_id)} - {getVerdictLabel(r.grader_result.verdict)})
                   </option>
                 ))}
             </select>
@@ -287,6 +357,28 @@ export const TraceDiagnosis: React.FC = () => {
       </div>
 
       {/* Run Metadata Header Card */}
+      {(runsListError || runError) && (
+        <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center justify-between gap-3">
+          <span>Unable to load runs or trace details. Please retry.</span>
+          <button
+            type="button"
+            onClick={() => {
+              refetchRunsList();
+              if (selectedRunId) refetchRun();
+            }}
+            className="px-3 py-1 bg-rose-900/70 hover:bg-rose-800 rounded text-white font-semibold shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {(runsListLoading || runLoading) && !runsListError && !runError && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-8 text-center text-sm text-slate-400">
+          Loading traces...
+        </div>
+      )}
+
       {currentRun && (
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-sm">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -333,6 +425,111 @@ export const TraceDiagnosis: React.FC = () => {
               <span className="px-2 py-0.5 rounded bg-rose-950/60 border border-rose-800 text-rose-300 text-xs font-medium">
                 {getFailureClassLabel(currentRun.grader_result.failure_class)}
               </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Side-by-side Run Comparison Card */}
+      {isCompareMode && currentRun && compareRunId && (
+        <div className="bg-slate-900/90 border border-indigo-800/70 rounded-xl p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+              <GitCompare className="w-4 h-4 text-indigo-400" /> Run comparison
+            </h2>
+            <span className="text-xs text-slate-400">
+              {formatRunId(currentRun.id)} vs {formatRunId(compareRunId)}
+            </span>
+          </div>
+
+          {compareRunLoading && (
+            <div className="py-4 text-center text-xs text-slate-400">Loading comparison run...</div>
+          )}
+
+          {compareRunError && (
+            <div className="p-3 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
+              Unable to load comparison run.
+            </div>
+          )}
+
+          {compareRun && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400">
+                    <th className="py-2 px-3 font-semibold">Metric</th>
+                    <th className="py-2 px-3 font-semibold text-indigo-300">{formatRunId(currentRun.id)}</th>
+                    <th className="py-2 px-3 font-semibold text-emerald-300">{formatRunId(compareRun.id)}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Verdict</td>
+                    <td className="py-2 px-3">{getVerdictBadge(currentRun.grader_result.verdict)}</td>
+                    <td className="py-2 px-3">{getVerdictBadge(compareRun.grader_result.verdict)}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Scenario</td>
+                    <td className="py-2 px-3 text-slate-200">{getScenarioLabel(currentRun.scenario_id)}</td>
+                    <td className="py-2 px-3 text-slate-200">{getScenarioLabel(compareRun.scenario_id)}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Policy</td>
+                    <td className="py-2 px-3 text-slate-200">{getPolicyLabel(currentRun.agent_type)}</td>
+                    <td className="py-2 px-3 text-slate-200">{getPolicyLabel(compareRun.agent_type)}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Seed</td>
+                    <td className="py-2 px-3 text-slate-200">{currentRun.seed}</td>
+                    <td className="py-2 px-3 text-slate-200">{compareRun.seed}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Failure category</td>
+                    <td className="py-2 px-3 text-slate-200">{getFailureClassLabel(currentRun.grader_result.failure_class || 'NONE')}</td>
+                    <td className="py-2 px-3 text-slate-200">{getFailureClassLabel(compareRun.grader_result.failure_class || 'NONE')}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Actions</td>
+                    <td className="py-2 px-3 text-slate-200">{currentRun.metrics.tool_calls}</td>
+                    <td className="py-2 px-3 text-slate-200">{compareRun.metrics.tool_calls}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Errors</td>
+                    <td className="py-2 px-3 text-slate-200">{currentRun.metrics.tool_errors}</td>
+                    <td className="py-2 px-3 text-slate-200">{compareRun.metrics.tool_errors}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Faults recovered</td>
+                    <td className="py-2 px-3 text-slate-200">{currentRun.metrics.faults_recovered} of {currentRun.metrics.faults_encountered}</td>
+                    <td className="py-2 px-3 text-slate-200">{compareRun.metrics.faults_recovered} of {compareRun.metrics.faults_encountered}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Max retries</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.max_retries !== compareRun.policy_config.max_retries ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{currentRun.policy_config.max_retries}</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.max_retries !== compareRun.policy_config.max_retries ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{compareRun.policy_config.max_retries}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Validate schema</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.validate_schema !== compareRun.policy_config.validate_schema ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{currentRun.policy_config.validate_schema ? 'On' : 'Off'}</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.validate_schema !== compareRun.policy_config.validate_schema ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{compareRun.policy_config.validate_schema ? 'On' : 'Off'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Isolate prompt instructions</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.treat_output_as_data !== compareRun.policy_config.treat_output_as_data ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{currentRun.policy_config.treat_output_as_data ? 'On' : 'Off'}</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.treat_output_as_data !== compareRun.policy_config.treat_output_as_data ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{compareRun.policy_config.treat_output_as_data ? 'On' : 'Off'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Verify postconditions</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.verify_postconditions !== compareRun.policy_config.verify_postconditions ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{currentRun.policy_config.verify_postconditions ? 'On' : 'Off'}</td>
+                    <td className={`py-2 px-3 ${currentRun.policy_config.verify_postconditions !== compareRun.policy_config.verify_postconditions ? 'text-amber-300 font-semibold' : 'text-slate-200'}`}>{compareRun.policy_config.verify_postconditions ? 'On' : 'Off'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-slate-400">Duration</td>
+                    <td className="py-2 px-3 text-slate-200">{currentRun.metrics.execution_time_ms} ms</td>
+                    <td className="py-2 px-3 text-slate-200">{compareRun.metrics.execution_time_ms} ms</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           )}
         </div>
@@ -520,8 +717,14 @@ export const TraceDiagnosis: React.FC = () => {
                   </div>
                 )}
               </div>
-            ) : (
+            ) : diagnosisError ? (
+              <div className="p-3 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
+                {diagnosisError}
+              </div>
+            ) : diagnosisLoading ? (
               <div className="text-slate-500 text-xs">Loading diagnosis...</div>
+            ) : (
+              <div className="text-slate-500 text-xs">Select a run to view diagnosis.</div>
             )}
           </div>
 
@@ -539,11 +742,29 @@ export const TraceDiagnosis: React.FC = () => {
 
             <button
               onClick={() => selectedRunId && shrinkMutation.mutate(selectedRunId)}
-              disabled={shrinkMutation.isPending || currentRun?.grader_result.verdict === 'PASSED'}
+              disabled={
+                shrinkMutation.isPending ||
+                currentRun?.grader_result.verdict === 'PASSED' ||
+                currentRun?.grader_result.verdict === 'NOT_COMPLETED' ||
+                (currentRun?.fault_schedule?.length ?? 0) === 0
+              }
               className="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition"
             >
               {shrinkMutation.isPending ? 'Finding minimal set...' : 'Find minimal fault set'}
             </button>
+            {currentRun && (currentRun.grader_result.verdict === 'NOT_COMPLETED' || (currentRun.fault_schedule?.length ?? 0) === 0) && currentRun.grader_result.verdict !== 'PASSED' && (
+              <p className="text-[11px] text-slate-500">
+                {currentRun.grader_result.verdict === 'NOT_COMPLETED'
+                  ? 'Unavailable for incomplete runs.'
+                  : 'No injected faults in this run to reduce.'}
+              </p>
+            )}
+
+            {shrinkMutation.isError && (
+              <div className="p-2.5 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
+                {(shrinkMutation.error as Error)?.message || 'Unable to isolate minimal fault set.'}
+              </div>
+            )}
 
             {shrinkResult && (
               <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 space-y-2 text-xs">
@@ -596,19 +817,45 @@ export const TraceDiagnosis: React.FC = () => {
 
             <button
               onClick={() => selectedRunId && hardenMutation.mutate(selectedRunId)}
-              disabled={hardenMutation.isPending}
+              disabled={
+                hardenMutation.isPending ||
+                currentRun?.grader_result.verdict === 'PASSED' ||
+                currentRun?.grader_result.verdict === 'NOT_COMPLETED' ||
+                (currentRun?.agent_type === 'llm-live' && (currentRun?.fault_schedule?.length ?? 0) === 0)
+              }
               className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition"
             >
               {hardenMutation.isPending ? 'Hardening and re-running...' : 'Auto-harden policy and verify'}
             </button>
+            {currentRun && (currentRun.grader_result.verdict === 'NOT_COMPLETED' || (currentRun.agent_type === 'llm-live' && (currentRun.fault_schedule?.length ?? 0) === 0)) && currentRun.grader_result.verdict !== 'PASSED' && (
+              <p className="text-[11px] text-slate-500">
+                {currentRun.grader_result.verdict === 'NOT_COMPLETED'
+                  ? 'Unavailable for incomplete runs.'
+                  : 'No injected faults in this live model run to harden.'}
+              </p>
+            )}
+
+            {hardenMutation.isError && (
+              <div className="p-2.5 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
+                {(hardenMutation.error as Error)?.message || 'Unable to harden policy.'}
+              </div>
+            )}
 
             {hardeningResult && (
               <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 space-y-3 text-xs">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-400">Verification re-run:</span>
-                  <span className="px-2 py-0.5 rounded font-semibold bg-emerald-950 border border-emerald-800 text-emerald-300">
-                    {hardeningResult.re_run_verdict}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <Link
+                      to={`/trace?runId=${hardeningResult.re_run_id}`}
+                      className="text-indigo-400 hover:text-indigo-300 underline font-medium"
+                    >
+                      {formatRunId(hardeningResult.re_run_id)}
+                    </Link>
+                    <span className="px-2 py-0.5 rounded font-semibold bg-emerald-950 border border-emerald-800 text-emerald-300">
+                      {hardeningResult.re_run_verdict}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="space-y-1">
@@ -648,8 +895,17 @@ export const TraceDiagnosis: React.FC = () => {
 
       {/* Event Detail Drawer / Modal */}
       {selectedEvent && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Event ${selectedEvent.event_id} details`}
+          onClick={() => setSelectedEvent(null)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
+          >
             <div className="p-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="font-bold text-indigo-400 text-sm">{selectedEvent.event_id}</span>
@@ -661,6 +917,8 @@ export const TraceDiagnosis: React.FC = () => {
                 )}
               </div>
               <button
+                type="button"
+                aria-label="Close"
                 onClick={() => setSelectedEvent(null)}
                 className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800"
               >
@@ -741,15 +999,6 @@ export const TraceDiagnosis: React.FC = () => {
                   )}
                 </div>
               </details>
-            </div>
-
-            <div className="p-3 border-t border-slate-800 bg-slate-950 flex justify-end">
-              <button
-                onClick={() => setSelectedEvent(null)}
-                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded text-xs"
-              >
-                Close
-              </button>
             </div>
           </div>
         </div>
