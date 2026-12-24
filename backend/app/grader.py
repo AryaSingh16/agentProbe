@@ -185,6 +185,11 @@ class DeterministicGrader:
                     failure_class = FailureClass.AGENT_ERROR
                     failure_reasons.append(f"Agent did not complete: rate limit exceeded ({fr})")
                     break
+                elif "LLM_ERROR" in fr:
+                    is_not_completed = True
+                    failure_class = FailureClass.AGENT_ERROR
+                    failure_reasons.append(f"Agent did not complete: upstream model request failed ({fr})")
+                    break
                 elif "NO_API_KEY" in fr:
                     is_not_completed = True
                     failure_class = FailureClass.AGENT_ERROR
@@ -197,7 +202,7 @@ class DeterministicGrader:
                     break
             elif event.type == "error":
                 err_text = event.error or ""
-                if "RATE_LIMIT" in err_text or "HTTP_429" in err_text:
+                if "RATE_LIMIT" in err_text or "HTTP_429" in err_text or "LLM_ERROR" in err_text:
                     is_not_completed = True
                     failure_class = FailureClass.AGENT_ERROR
                     failure_reasons.append(f"Agent error: {err_text}")

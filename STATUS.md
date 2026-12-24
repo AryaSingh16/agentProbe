@@ -46,6 +46,12 @@
   - `backend/app/report.py`: Singularized `"Runs analyzed"` (`"1 run"` vs `"N runs"`).
   - *(Live LLM items remain untouched in `LIVE_LLM_NOTES.md`.)*
   - Verified: 73/73 backend tests, 31/31 frontend tests, build passed (`index-CEbdcgDy.js` `243.17 kB`).
+- **Live LLM Fixes (free-tier safe)**:
+  - `backend/app/grader.py`: Graded `LLM_ERROR` finish reasons/errors as `NOT_COMPLETED` / `AGENT_ERROR` so upstream timeouts/503s never skew pass/fail metrics.
+  - `backend/app/diagnosis.py`: Handled `AGENT_ERROR` / `NOT_COMPLETED` clearly (distinguishing HTTP 429 rate limit, missing API key, call budget exhaustion, and upstream model failures).
+  - `backend/app/llm.py`: Added thread lock on `_LIVE_REQUEST_TIMESTAMPS`, capped retries at 3 attempts total (`20s` timeout, `Retry-After` capped at `30s`), incremented `LIVE_CALLS_MADE` on outbound attempts to protect free-tier quota, and aligned `CassetteMetadata.model` default to `models/gemini-3.5-flash`.
+  - `frontend/src/lib/labels.ts` & `frontend/src/pages/TraceDiagnosis.tsx`: Added `getVerdictLabel`, `AGENT_ERROR` label (`Live model error`), clean `formatFinishReason` messages, replaced raw `NOT_COMPLETED` in run selector dropdowns, and disabled **Find minimal fault set** on `NOT_COMPLETED` / `0 faults` runs and **Auto-harden policy and verify** on `NOT_COMPLETED` / `0 faults` `llm-live` runs.
+  - Verified: 75/75 backend tests, 33/33 frontend tests, build passed (`index-Ba2W8Djb.js` `243.17 kB`).
 - **Final Verification**:
   - Backend tests: `70 passed, 15 warnings in 17.76s` (`cd backend && PYTHONPATH=. ../.venv/Scripts/python.exe -m pytest -q`)
   - Frontend tests: `6 passed test files, 19 passed tests` (`npm.cmd --prefix frontend test`)

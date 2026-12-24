@@ -186,6 +186,36 @@ class DiagnosisEngine:
                 root_cause = "Remediation sequence did not achieve desired system health"
                 recommendations.append("Review agent decision logic to ensure alignment with scenario requirements.")
 
+        elif failure_class == "AGENT_ERROR" or grader.verdict == "NOT_COMPLETED":
+            fn_id = final_events[-1].event_id if final_events else (error_events[0].event_id if error_events else (trace[-1].event_id if trace else "E01"))
+            fr = ((final_events[-1].details or {}).get("finish_reason") or "") if final_events else ""
+            err_text = (error_events[0].error or "") if error_events else ""
+            combined = f"{fr} {err_text}"
+            if "RATE_LIMIT" in combined or "HTTP_429" in combined:
+                inferred_parts.append(
+                    f"At {fn_id}, the live model provider returned a rate-limit error (HTTP 429) after retries, so the run stopped before policy evaluation completed."
+                )
+                root_cause = "Live model provider rate limit exceeded (HTTP 429)"
+                recommendations.append("Wait for the free-tier per-minute quota window to reset before retrying, or use replay mode for deterministic benchmarks.")
+            elif "NO_API_KEY" in combined:
+                inferred_parts.append(
+                    f"At {fn_id}, live model execution could not start because no API key is configured on the server."
+                )
+                root_cause = "No live model API key configured"
+                recommendations.append("Configure LLM_API_KEY in the server environment, or switch to replay mode.")
+            elif "CALL_BUDGET" in combined:
+                inferred_parts.append(
+                    f"At {fn_id}, the run stopped because the server's live model call budget was reached."
+                )
+                root_cause = "Live model call budget exhausted"
+                recommendations.append("Use replay mode or deterministic policies for large test sweeps.")
+            else:
+                inferred_parts.append(
+                    f"At {fn_id}, the upstream model request failed or timed out after retries, so the run did not complete and agent policy was not evaluated."
+                )
+                root_cause = "Upstream model request failed before run completed"
+                recommendations.append("Retry when the upstream model provider is responsive, or run against a recorded replay cassette.")
+
         elif grader.verdict == "PASSED":
             inferred_parts.append(
                 f"Trace progressed successfully from {trace[0].event_id if trace else 'E01'} to {trace[-1].event_id if trace else 'E01'} with all policy assertions satisfied."

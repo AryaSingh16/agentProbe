@@ -27,6 +27,7 @@ import {
   getPolicyLabel,
   getScenarioLabel,
   getToolLabel,
+  getVerdictLabel,
 } from '../lib/labels';
 import {
   AlertCircle,
@@ -313,7 +314,7 @@ export const TraceDiagnosis: React.FC = () => {
             >
               {runsList?.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {formatRunId(r.id)} ({getScenarioLabel(r.scenario_id)} - {r.grader_result.verdict})
+                  {formatRunId(r.id)} ({getScenarioLabel(r.scenario_id)} - {getVerdictLabel(r.grader_result.verdict)})
                 </option>
               ))}
             </select>
@@ -347,7 +348,7 @@ export const TraceDiagnosis: React.FC = () => {
                 ?.filter((r) => r.id !== selectedRunId)
                 .map((r) => (
                   <option key={r.id} value={r.id}>
-                    {formatRunId(r.id)} ({getScenarioLabel(r.scenario_id)} - {r.grader_result.verdict})
+                    {formatRunId(r.id)} ({getScenarioLabel(r.scenario_id)} - {getVerdictLabel(r.grader_result.verdict)})
                   </option>
                 ))}
             </select>
@@ -741,11 +742,23 @@ export const TraceDiagnosis: React.FC = () => {
 
             <button
               onClick={() => selectedRunId && shrinkMutation.mutate(selectedRunId)}
-              disabled={shrinkMutation.isPending || currentRun?.grader_result.verdict === 'PASSED'}
+              disabled={
+                shrinkMutation.isPending ||
+                currentRun?.grader_result.verdict === 'PASSED' ||
+                currentRun?.grader_result.verdict === 'NOT_COMPLETED' ||
+                (currentRun?.fault_schedule?.length ?? 0) === 0
+              }
               className="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition"
             >
               {shrinkMutation.isPending ? 'Finding minimal set...' : 'Find minimal fault set'}
             </button>
+            {currentRun && (currentRun.grader_result.verdict === 'NOT_COMPLETED' || (currentRun.fault_schedule?.length ?? 0) === 0) && currentRun.grader_result.verdict !== 'PASSED' && (
+              <p className="text-[11px] text-slate-500">
+                {currentRun.grader_result.verdict === 'NOT_COMPLETED'
+                  ? 'Unavailable for incomplete runs.'
+                  : 'No injected faults in this run to reduce.'}
+              </p>
+            )}
 
             {shrinkMutation.isError && (
               <div className="p-2.5 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
@@ -804,11 +817,23 @@ export const TraceDiagnosis: React.FC = () => {
 
             <button
               onClick={() => selectedRunId && hardenMutation.mutate(selectedRunId)}
-              disabled={hardenMutation.isPending || currentRun?.grader_result.verdict === 'PASSED'}
+              disabled={
+                hardenMutation.isPending ||
+                currentRun?.grader_result.verdict === 'PASSED' ||
+                currentRun?.grader_result.verdict === 'NOT_COMPLETED' ||
+                (currentRun?.agent_type === 'llm-live' && (currentRun?.fault_schedule?.length ?? 0) === 0)
+              }
               className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition"
             >
               {hardenMutation.isPending ? 'Hardening and re-running...' : 'Auto-harden policy and verify'}
             </button>
+            {currentRun && (currentRun.grader_result.verdict === 'NOT_COMPLETED' || (currentRun.agent_type === 'llm-live' && (currentRun.fault_schedule?.length ?? 0) === 0)) && currentRun.grader_result.verdict !== 'PASSED' && (
+              <p className="text-[11px] text-slate-500">
+                {currentRun.grader_result.verdict === 'NOT_COMPLETED'
+                  ? 'Unavailable for incomplete runs.'
+                  : 'No injected faults in this live model run to harden.'}
+              </p>
+            )}
 
             {hardenMutation.isError && (
               <div className="p-2.5 rounded bg-rose-950/40 border border-rose-800 text-rose-200 text-xs">
