@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ApiError,
   diagnoseRun,
@@ -170,7 +170,14 @@ export const TraceDiagnosis: React.FC = () => {
     onSuccess: (data) => {
       setHardeningResult(data);
       queryClient.invalidateQueries({ queryKey: ['runs-list'] });
+      queryClient.invalidateQueries({ queryKey: ['runs-list-for-report'] });
+      queryClient.invalidateQueries({ queryKey: ['recent-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['recent-runs-initial'] });
+      queryClient.invalidateQueries({ queryKey: ['matrix-batches'] });
       queryClient.invalidateQueries({ queryKey: ['metrics'] });
+      queryClient.invalidateQueries({ queryKey: ['report-data'] });
+      queryClient.invalidateQueries({ queryKey: ['runs'] });
+      queryClient.invalidateQueries({ queryKey: ['history'] });
     },
   });
 
@@ -788,7 +795,7 @@ export const TraceDiagnosis: React.FC = () => {
 
             <button
               onClick={() => selectedRunId && hardenMutation.mutate(selectedRunId)}
-              disabled={hardenMutation.isPending}
+              disabled={hardenMutation.isPending || currentRun?.grader_result.verdict === 'PASSED'}
               className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition"
             >
               {hardenMutation.isPending ? 'Hardening and re-running...' : 'Auto-harden policy and verify'}
@@ -802,11 +809,19 @@ export const TraceDiagnosis: React.FC = () => {
 
             {hardeningResult && (
               <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 space-y-3 text-xs">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-400">Verification re-run:</span>
-                  <span className="px-2 py-0.5 rounded font-semibold bg-emerald-950 border border-emerald-800 text-emerald-300">
-                    {hardeningResult.re_run_verdict}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <Link
+                      to={`/trace?runId=${hardeningResult.re_run_id}`}
+                      className="text-indigo-400 hover:text-indigo-300 underline font-medium"
+                    >
+                      {formatRunId(hardeningResult.re_run_id)}
+                    </Link>
+                    <span className="px-2 py-0.5 rounded font-semibold bg-emerald-950 border border-emerald-800 text-emerald-300">
+                      {hardeningResult.re_run_verdict}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="space-y-1">

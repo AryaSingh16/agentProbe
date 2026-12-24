@@ -682,11 +682,34 @@ export const RunLab: React.FC = () => {
 
             <button
               onClick={handleRunFaulted}
-              disabled={isRunning}
+              disabled={isRunning || faultType === 'none'}
               className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition shadow-lg shadow-indigo-600/20"
             >
               <Play className="w-4 h-4" /> Run Faulted Experiment
             </button>
+
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-400 pt-1">
+              <label htmlFor="matrix-seed-count" className="font-medium">
+                Seeds per cell
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="matrix-seed-count"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={matrixSeedCount}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10);
+                    setMatrixSeedCount(Number.isNaN(n) ? 1 : Math.max(1, Math.min(20, n)));
+                  }}
+                  className="w-16 px-2 py-1 bg-slate-800 border border-slate-700 rounded text-white text-center text-xs"
+                />
+                <span className="text-[11px] text-slate-500">
+                  ({matrixSeedCount * 60} runs)
+                </span>
+              </div>
+            </div>
 
             <button
               onClick={handleRunMatrix}

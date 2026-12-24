@@ -41,6 +41,7 @@ export const Overview: React.FC = () => {
   const [filterAgent, setFilterAgent] = useState<string>('all');
   const [filterScenario, setFilterScenario] = useState<string>('all');
   const [filterResult, setFilterResult] = useState<string>('all');
+  const [runsLimit, setRunsLimit] = useState<number>(50);
   const [expandedBatches, setExpandedBatches] = useState<Record<string, boolean>>({});
 
   const {
@@ -59,8 +60,13 @@ export const Overview: React.FC = () => {
   const { data: allRunsData } = useQuery({
     queryKey: ['recent-runs-initial'],
     queryFn: () => fetchRuns(20, 0),
-    staleTime: 5000,
+    staleTime: 0,
+    refetchInterval: 5000,
   });
+
+  useEffect(() => {
+    setRunsLimit(50);
+  }, [viewMode, filterAgent, filterScenario, filterResult]);
 
   useEffect(() => {
     if (!viewModeSetByUser && allRunsData) {
@@ -75,12 +81,13 @@ export const Overview: React.FC = () => {
 
   const {
     data: runs,
+    isLoading: runsLoading,
     isError: runsError,
     refetch: refetchRuns,
   } = useQuery({
-    queryKey: ['recent-runs', viewMode, filterAgent, filterScenario, filterResult],
+    queryKey: ['recent-runs', viewMode, filterAgent, filterScenario, filterResult, runsLimit],
     queryFn: () =>
-      fetchRuns(50, 0, {
+      fetchRuns(runsLimit, 0, {
         show: viewMode === 'batch' ? undefined : viewMode,
         agent: filterAgent,
         scenario_id: filterScenario,
@@ -887,7 +894,16 @@ export const Overview: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {runs && runs.length > 0 ? (
+                {runsLoading ? (
+                  <tr>
+                    <td
+                      colSpan={viewMode === 'all' ? 9 : 8}
+                      className="py-8 text-center text-slate-400 text-xs"
+                    >
+                      Loading recent runs...
+                    </td>
+                  </tr>
+                ) : runs && runs.length > 0 ? (
                   runs.map((r) => (
                     <tr key={r.id} className="hover:bg-slate-800/30 transition">
                       <td className="py-2.5 px-3 text-indigo-300 font-medium">
@@ -952,6 +968,17 @@ export const Overview: React.FC = () => {
                 )}
               </tbody>
             </table>
+          )}
+          {viewMode !== 'batch' && runs && runs.length >= runsLimit && runsLimit < 500 && (
+            <div className="mt-4 text-center">
+              <button
+                type="button"
+                onClick={() => setRunsLimit((prev) => Math.min(500, prev + 50))}
+                className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition border border-slate-700"
+              >
+                Load more
+              </button>
+            </div>
           )}
         </div>
       </div>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ApiError, clearHistory, fetchReport, fetchRuns, predictRisk } from '../api';
 import { useAdminToken } from '../components/AdminTokenContext';
@@ -76,6 +76,7 @@ export const InsightsExport: React.FC = () => {
         fault_type: faultType === 'none' ? null : faultType,
         fault_intensity: faultType === 'none' ? 0 : faultIntensity,
       }),
+    placeholderData: keepPreviousData,
   });
 
   const prediction = riskEstimateQuery.data ?? null;
@@ -127,8 +128,13 @@ export const InsightsExport: React.FC = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['recent-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['recent-runs-initial'] });
+      queryClient.invalidateQueries({ queryKey: ['matrix-batches'] });
       queryClient.invalidateQueries({ queryKey: ['runs-list'] });
       queryClient.invalidateQueries({ queryKey: ['runs-list-for-report'] });
+      queryClient.invalidateQueries({ queryKey: ['runs'] });
+      queryClient.invalidateQueries({ queryKey: ['run'] });
+      queryClient.invalidateQueries({ queryKey: ['history'] });
       queryClient.invalidateQueries({ queryKey: ['metrics'] });
       queryClient.invalidateQueries({ queryKey: ['report-data'] });
       setConfirmClearOpen(false);
@@ -296,8 +302,11 @@ export const InsightsExport: React.FC = () => {
               className="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg font-semibold flex items-center justify-center gap-2 transition"
             >
               <TrendingUp className="w-4 h-4" />
-              {riskEstimateQuery.isFetching ? 'Calculating risk...' : 'Estimate failure risk'}
+              {riskEstimateQuery.isFetching ? 'Updating estimate...' : 'Refresh estimate'}
             </button>
+            <p className="text-[10px] text-slate-500 text-center">
+              Updates automatically when you change parameters above.
+            </p>
           </div>
 
           {/* Prediction Output */}
@@ -321,7 +330,7 @@ export const InsightsExport: React.FC = () => {
           )}
 
           {prediction && (
-            <div className="p-4 bg-slate-950 rounded-lg border border-slate-800 space-y-4">
+            <div className={`p-4 bg-slate-950 rounded-lg border border-slate-800 space-y-4 transition-opacity ${riskEstimateQuery.isFetching ? 'opacity-70' : 'opacity-100'}`}>
               {/* Side-by-side: Model Estimate vs Simulated Check */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 bg-slate-900 rounded-lg border border-slate-800">
